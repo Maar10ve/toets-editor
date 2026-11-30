@@ -10,7 +10,7 @@
       position: sticky;
       top: 10px;
       z-index: 100;
-      max-width: 1320px;
+      max-width: 1140px;
       margin: 0 auto 10px auto;
       background: #fff;
       padding: 8px 12px;
@@ -18,12 +18,12 @@
       box-shadow: 0 2px 8px rgba(0,0,0,0.15);
       display: flex;
       flex-wrap: nowrap;
-      gap: 5px;
+      gap: 6px;
       align-items: center;
       overflow-x: auto;
     }
     button, select.font-select {
-      padding: 5px 8px; border: 1px solid #ccc; background: #fafafa; border-radius: 4px;
+      padding: 5px 9px; border: 1px solid #ccc; background: #fafafa; border-radius: 4px;
       cursor: pointer; font-size: 13px; white-space: nowrap;
     }
     button:hover:not(:disabled), select.font-select:hover { background: #e9ecef; }
@@ -35,7 +35,23 @@
     button.export:hover { background: #0842a0; }
     button.lang { background: #eef3fc; border-color: #b6d0fb; color: #0b57d0; font-weight: bold; }
     button.lang:hover { background: #dce8fc; }
-    .char-dropdown { position: relative; display: inline-block; }
+
+    /* Algemene dropdown-stijlen */
+    .dropdown { position: relative; display: inline-block; }
+    .dropdown-menu {
+      display: none; position: fixed; z-index: 200; background: #fff;
+      border: 1px solid #ccc; border-radius: 6px; padding: 5px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.18);
+      flex-direction: column; gap: 3px; min-width: 135px;
+    }
+    .dropdown-menu.show { display: flex; }
+    .dropdown-menu button {
+      text-align: left; background: #fff; border: none; padding: 6px 10px; border-radius: 4px; width: 100%;
+    }
+    .dropdown-menu button:hover { background: #eef3fc; color: #0b57d0; }
+    .dropdown-menu hr { border: 0; border-top: 1px solid #eee; margin: 2px 0; width: 100%; }
+
+    /* Speciaal karakter raster */
     .char-menu {
       display: none; position: fixed; z-index: 200; background: #fff;
       border: 1px solid #ccc; border-radius: 6px; padding: 6px;
@@ -48,6 +64,7 @@
       background: #f8f9fa; border: 1px solid #ddd; border-radius: 4px;
     }
     .char-menu button:hover { background: #e2e8f0; border-color: #94a3b8; }
+
     .status-bar {
       width: 210mm; max-width: 100%; margin: 0 auto 6px auto; font-size: 12px; color: #5f6368;
       display: flex; justify-content: space-between; align-items: center; gap: 12px; box-sizing: border-box;
@@ -85,27 +102,48 @@
 <div class="toolbar">
   <button id="btnUndo" onclick="undoAction()" title="Ongedaan maken (Ctrl+Z)" disabled>↩</button>
   <button id="btnRedo" onclick="redoAction()" title="Opnieuw uitvoeren (Ctrl+Y)" disabled>↪</button>
+
   <select id="fontSelect" class="font-select" onchange="changeFont(this.value)" title="Lettertype">
     <option value="Arial">Arial</option>
     <option value="Calibri">Calibri</option>
   </select>
+
   <button id="btnHeading" onclick="cmd('formatBlock', 'H2')"><b>Kop</b></button>
   <button id="btnNormal" onclick="cmd('formatBlock', 'P')">Normaal</button>
   <button id="btnBold" onclick="cmd('bold')"><b>B</b></button>
   <button id="btnItalic" onclick="cmd('italic')"><i>I</i></button>
   <button id="btnUnderline" onclick="cmd('underline')"><u>U</u></button>
+
   <button id="btnAlignLeft" onclick="cmd('justifyLeft')" title="Links uitlijnen">⇤</button>
   <button id="btnAlignCenter" onclick="cmd('justifyCenter')" title="Centreren">↔</button>
   <button id="btnAlignRight" onclick="cmd('justifyRight')" title="Rechts uitlijnen">⇥</button>
-  <button id="btnBullet" onclick="cmd('insertUnorderedList')">• Lijst</button>
-  <button id="btnNumber" onclick="cmd('insertOrderedList')">1. Lijst</button>
-  <button id="btnTable" onclick="insertTable()">+ Tabel</button>
-  <button id="btnRow" onclick="addRow()">+ Rij</button>
-  <button id="btnDelRow" onclick="deleteRow()">- Rij</button>
-  <button id="btnCol" onclick="addCol()">+ Kolom</button>
-  <button id="btnDelCol" onclick="deleteCol()">- Kolom</button>
-  <div class="char-dropdown">
-    <button id="btnSpecialChars" onclick="toggleCharMenu(event)">á / ñ ▾</button>
+
+  <!-- Gecombineerde Lijst-knop -->
+  <div class="dropdown">
+    <button id="btnListMenu" onclick="toggleDropdown(event, 'listMenu')">Lijst ▾</button>
+    <div id="listMenu" class="dropdown-menu">
+      <button id="btnBullet" onclick="runDropdownCmd('insertUnorderedList')">• Opsomming</button>
+      <button id="btnNumber" onclick="runDropdownCmd('insertOrderedList')">1. Genummerd</button>
+    </div>
+  </div>
+
+  <!-- Gecombineerde Tabel-knop -->
+  <div class="dropdown">
+    <button id="btnTableMenu" onclick="toggleDropdown(event, 'tableMenu')">Tabel ▾</button>
+    <div id="tableMenu" class="dropdown-menu">
+      <button id="btnTable" onclick="runDropdownFn(insertTable)">+ Nieuwe tabel</button>
+      <hr>
+      <button id="btnRow" onclick="runDropdownFn(addRow)">+ Rij invoegen</button>
+      <button id="btnDelRow" onclick="runDropdownFn(deleteRow)">- Rij verwijderen</button>
+      <hr>
+      <button id="btnCol" onclick="runDropdownFn(addCol)">+ Kolom invoegen</button>
+      <button id="btnDelCol" onclick="runDropdownFn(deleteCol)">- Kolom verwijderen</button>
+    </div>
+  </div>
+
+  <!-- Bijzondere tekens -->
+  <div class="dropdown">
+    <button id="btnSpecialChars" onclick="toggleDropdown(event, 'charMenu')">á / ñ ▾</button>
     <div id="charMenu" class="char-menu">
       <button onclick="insertChar('á')">á</button>
       <button onclick="insertChar('é')">é</button>
@@ -125,6 +163,7 @@
       <button onclick="insertChar('¡')">¡</button>
     </div>
   </div>
+
   <button id="btnClear" class="clear" onclick="clearEditor()">Wissen</button>
   <input type="file" id="fileInput" accept=".pdf,.docx" style="display:none">
   <button id="btnOpen" class="open" onclick="triggerOpenFile()">Openen</button>
@@ -169,13 +208,15 @@
       alignRightTitle: 'Rechts uitlijnen',
       heading: '<b>Kop</b>',
       normal: 'Normaal',
-      bullet: '• Lijst',
-      number: '1. Lijst',
-      table: '+ Tabel',
-      row: '+ Rij',
-      delRow: '- Rij',
-      col: '+ Kolom',
-      delCol: '- Kolom',
+      listMenu: 'Lijst ▾',
+      bullet: '• Opsomming',
+      number: '1. Genummerd',
+      tableMenu: 'Tabel ▾',
+      table: '+ Nieuwe tabel',
+      row: '+ Rij invoegen',
+      delRow: '- Rij verwijderen',
+      col: '+ Kolom invoegen',
+      delCol: '- Kolom verwijderen',
       clearBtn: 'Wissen',
       openBtn: 'Openen',
       exportBtn: 'Opslaan (.docx)',
@@ -206,13 +247,15 @@
       alignRightTitle: 'Align right',
       heading: '<b>Heading</b>',
       normal: 'Normal',
-      bullet: '• List',
-      number: '1. List',
-      table: '+ Table',
-      row: '+ Row',
-      delRow: '- Row',
-      col: '+ Column',
-      delCol: '- Column',
+      listMenu: 'List ▾',
+      bullet: '• Bulleted list',
+      number: '1. Numbered list',
+      tableMenu: 'Table ▾',
+      table: '+ New table',
+      row: '+ Insert row',
+      delRow: '- Delete row',
+      col: '+ Insert column',
+      delCol: '- Delete column',
       clearBtn: 'Clear',
       openBtn: 'Open',
       exportBtn: 'Save (.docx)',
@@ -362,8 +405,10 @@
     document.getElementById('btnAlignRight').title = t.alignRightTitle;
     document.getElementById('btnHeading').innerHTML = t.heading;
     document.getElementById('btnNormal').textContent = t.normal;
+    document.getElementById('btnListMenu').textContent = t.listMenu;
     document.getElementById('btnBullet').textContent = t.bullet;
     document.getElementById('btnNumber').textContent = t.number;
+    document.getElementById('btnTableMenu').textContent = t.tableMenu;
     document.getElementById('btnTable').textContent = t.table;
     document.getElementById('btnRow').textContent = t.row;
     document.getElementById('btnDelRow').textContent = t.delRow;
@@ -476,32 +521,45 @@
     btn.addEventListener('mousedown', e => e.preventDefault());
   });
 
-  function toggleCharMenu(e) {
+  // --- Uniforme dropdown-bediening ---
+  function closeAllDropdowns() {
+    document.querySelectorAll('.dropdown-menu, .char-menu').forEach(m => m.classList.remove('show'));
+  }
+
+  function toggleDropdown(e, menuId) {
     e.stopPropagation();
-    const menu = document.getElementById('charMenu');
-    const btn = document.getElementById('btnSpecialChars');
-    if (menu.classList.contains('show')) {
-      menu.classList.remove('show');
-    } else {
-      const rect = btn.getBoundingClientRect();
+    const menu = document.getElementById(menuId);
+    const isOpen = menu.classList.contains('show');
+    closeAllDropdowns();
+    if (!isOpen) {
+      const rect = e.currentTarget.getBoundingClientRect();
       menu.style.top = (rect.bottom + 4) + 'px';
       menu.style.left = rect.left + 'px';
       menu.classList.add('show');
     }
   }
 
+  function runDropdownCmd(command) {
+    closeAllDropdowns();
+    cmd(command);
+  }
+
+  function runDropdownFn(fn) {
+    closeAllDropdowns();
+    fn();
+  }
+
   function insertChar(char) {
     recordHistory(false);
     editor.focus();
     document.execCommand('insertText', false, char);
-    document.getElementById('charMenu').classList.remove('show');
+    closeAllDropdowns();
     saveState(true);
   }
 
   document.addEventListener('click', (e) => {
-    const menu = document.getElementById('charMenu');
-    if (menu && !e.target.closest('.char-dropdown')) {
-      menu.classList.remove('show');
+    if (!e.target.closest('.dropdown')) {
+      closeAllDropdowns();
     }
   });
 
@@ -657,7 +715,7 @@
     saveState(true);
   }
 
-  // --- Bestaand .DOCX bestand uitpakken en inlezen (inclusief lijsten, uitlijning, lettertype, kleuren, highlights en afbeeldingen) ---
+  // --- Bestaand .DOCX bestand uitpakken en inlezen ---
   async function extractAllZipEntries(arrayBuffer) {
     const dv = new DataView(arrayBuffer);
     const bytes = new Uint8Array(arrayBuffer);
@@ -712,6 +770,29 @@
     return btoa(bin);
   }
 
+  function detectDocxFont(entries) {
+    const dec = new TextDecoder();
+    // 1. Controleer word/theme/theme1.xml (hier bewaart Word het standaard lettertype bij Office-thema's)
+    if (entries['word/theme/theme1.xml']) {
+      const themeStr = dec.decode(entries['word/theme/theme1.xml']);
+      const minorMatch = themeStr.match(/<a:minorFont>[\s\S]*?<a:latin[^>]*typeface="([^"]+)"/i);
+      if (minorMatch && /calibri/i.test(minorMatch[1])) return 'Calibri';
+      if (minorMatch && /arial/i.test(minorMatch[1])) return 'Arial';
+    }
+    // 2. Controleer word/styles.xml (docDefaults en Normal stijl)
+    if (entries['word/styles.xml']) {
+      const stylesStr = dec.decode(entries['word/styles.xml']);
+      if (/calibri/i.test(stylesStr)) return 'Calibri';
+      if (/arial/i.test(stylesStr)) return 'Arial';
+    }
+    // 3. Controleer word/document.xml
+    if (entries['word/document.xml']) {
+      const docStr = dec.decode(entries['word/document.xml']);
+      if (/calibri/i.test(docStr)) return 'Calibri';
+    }
+    return 'Arial';
+  }
+
   function getNumberingFormats(entries) {
     const numIdToFormat = {};
     if (!entries['word/numbering.xml']) return numIdToFormat;
@@ -756,7 +837,7 @@
     black: '#000000'
   };
 
-  function parseDocxRuns(pNode, mediaMap) {
+  function parseDocxRuns(pNode, mediaMap, docBaseFont) {
     let html = '';
     Array.from(pNode.childNodes).forEach(child => {
       if (child.localName === 'r') {
@@ -772,8 +853,12 @@
 
             if (prop.localName === 'rFonts') {
               const f = prop.getAttribute('w:ascii') || prop.getAttribute('w:hAnsi') || prop.getAttribute('ascii') || '';
-              if (/calibri/i.test(f)) fontFamily = getCssFontStack('Calibri');
-              else if (/arial/i.test(f)) fontFamily = getCssFontStack('Arial');
+              const fTheme = prop.getAttribute('w:asciiTheme') || prop.getAttribute('w:hAnsiTheme') || '';
+              if (/calibri/i.test(f) || (/minor/i.test(fTheme) && docBaseFont === 'Calibri')) {
+                fontFamily = getCssFontStack('Calibri');
+              } else if (/arial/i.test(f)) {
+                fontFamily = getCssFontStack('Arial');
+              }
             }
             if (prop.localName === 'color') {
               const val = (prop.getAttribute('w:val') || prop.getAttribute('val') || '').replace('#', '');
@@ -823,13 +908,15 @@
             const styles = [];
             if (textColor) styles.push(`color:${textColor}`);
             if (bgColor) styles.push(`background-color:${bgColor}`);
-            if (fontFamily) styles.push(`font-family:${fontFamily}`);
+            if (fontFamily && fontFamily !== getCssFontStack(docBaseFont)) {
+              styles.push(`font-family:${fontFamily}`);
+            }
             if (styles.length) runHtml = `<span style="${styles.join(';')}">${runHtml}</span>`;
           }
           html += runHtml;
         }
       } else if (child.localName === 'hyperlink') {
-        html += parseDocxRuns(child, mediaMap);
+        html += parseDocxRuns(child, mediaMap, docBaseFont);
       }
     });
     return html;
@@ -841,15 +928,8 @@
     const docXmlStr = dec.decode(entries['word/document.xml']);
     const numFormats = getNumberingFormats(entries);
 
-    // Detecteer standaarddocumentlettertype uit word/styles.xml indien aanwezig
-    if (entries['word/styles.xml']) {
-      const stylesStr = dec.decode(entries['word/styles.xml']);
-      if (/w:ascii="Calibri"/i.test(stylesStr)) {
-        applyDocumentFont('Calibri', true);
-      } else if (/w:ascii="Arial"/i.test(stylesStr)) {
-        applyDocumentFont('Arial', true);
-      }
-    }
+    const detectedFont = detectDocxFont(entries);
+    applyDocumentFont(detectedFont, true);
 
     const mediaMap = {};
     if (entries['word/_rels/document.xml.rels']) {
@@ -909,7 +989,7 @@
           }
         }
 
-        const inner = parseDocxRuns(node, mediaMap) || '<br>';
+        const inner = parseDocxRuns(node, mediaMap, detectedFont) || '<br>';
         const alignAttr = align ? ` style="text-align:${align}"` : '';
 
         if (listTag) {
@@ -932,7 +1012,7 @@
             Array.from(tr.childNodes).forEach(tc => {
               if (tc.localName === 'tc') {
                 const cellPs = Array.from(tc.childNodes).filter(n => n.localName === 'p');
-                const cellHtml = cellPs.map(p => parseDocxRuns(p, mediaMap)).filter(Boolean).join('<br>') || '<br>';
+                const cellHtml = cellPs.map(p => parseDocxRuns(p, mediaMap, detectedFont)).filter(Boolean).join('<br>') || '<br>';
                 resultHtml += `<td>${cellHtml}</td>`;
               }
             });
