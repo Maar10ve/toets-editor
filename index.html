@@ -10,7 +10,7 @@
       position: sticky;
       top: 10px;
       z-index: 100;
-      max-width: 1180px;
+      max-width: 1240px;
       margin: 0 auto 10px auto;
       background: #fff;
       padding: 8px 12px;
@@ -26,7 +26,8 @@
       padding: 5px 9px; border: 1px solid #ccc; background: #fafafa; border-radius: 4px;
       cursor: pointer; font-size: 13px; white-space: nowrap;
     }
-    button:hover { background: #e9ecef; }
+    button:hover:not(:disabled) { background: #e9ecef; }
+    button:disabled { opacity: 0.45; cursor: default; }
     button.clear { background: #fff5f5; border-color: #f5c2c7; color: #b02a37; }
     button.clear:hover { background: #ffe3e6; }
     button.open { background: #f1f3f4; border-color: #bbb; font-weight: bold; margin-left: auto; }
@@ -49,8 +50,9 @@
     .char-menu button:hover { background: #e2e8f0; border-color: #94a3b8; }
     .status-bar {
       width: 210mm; max-width: 100%; margin: 0 auto 6px auto; font-size: 12px; color: #5f6368;
-      text-align: right; box-sizing: border-box;
+      display: flex; justify-content: space-between; align-items: center; gap: 12px; box-sizing: border-box;
     }
+    .word-count { font-weight: bold; color: #3c4043; white-space: nowrap; }
     #editor {
       width: 210mm;
       max-width: 100%;
@@ -80,6 +82,8 @@
 <body>
 
 <div class="toolbar">
+  <button id="btnUndo" onclick="undoAction()" title="Ongedaan maken (Ctrl+Z)" disabled>↩</button>
+  <button id="btnRedo" onclick="redoAction()" title="Opnieuw uitvoeren (Ctrl+Y)" disabled>↪</button>
   <button id="btnHeading" onclick="cmd('formatBlock', 'H2')"><b>Kop</b></button>
   <button id="btnNormal" onclick="cmd('formatBlock', 'P')">Normaal</button>
   <button id="btnBold" onclick="cmd('bold')"><b>B</b></button>
@@ -120,7 +124,10 @@
   <button id="btnLang" class="lang" onclick="toggleLang()">EN</button>
 </div>
 
-<div id="statusBar" class="status-bar">Let op: vergeet niet regelmatig op "Opslaan (.docx)" te klikken om je bestand op te slaan.</div>
+<div class="status-bar">
+  <span id="wordCount" class="word-count">0 woorden</span>
+  <span id="statusText">Let op: vergeet niet regelmatig op "Opslaan (.docx)" te klikken om je bestand op te slaan.</span>
+</div>
 
 <div id="editor" contenteditable="true" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">
   <p>Open een nieuwe tab en ga naar <b>hvhl.remindotoets.nl</b> om je toets te starten.</p>
@@ -132,6 +139,12 @@
   const STORAGE_KEY_LANG = 'schoolyear_editor_lang_v1';
   let currentLang = 'nl';
 
+  // --- Undo / Redo geschiedenis ---
+  const MAX_HISTORY = 50;
+  let historyStack = [];
+  let historyIndex = -1;
+  let typingTimer = null;
+
   try {
     document.execCommand('defaultParagraphSeparator', false, 'p');
   } catch (e) {}
@@ -139,6 +152,8 @@
   const i18n = {
     nl: {
       title: 'Toets Tekstverwerker',
+      undoTitle: 'Ongedaan maken (Ctrl+Z)',
+      redoTitle: 'Opnieuw uitvoeren (Ctrl+Y)',
       heading: '<b>Kop</b>',
       normal: 'Normaal',
       bullet: '• Lijst',
@@ -152,6 +167,8 @@
       openBtn: 'Openen',
       exportBtn: 'Opslaan (.docx)',
       langBtn: 'EN',
+      wordsSingular: 'woord',
+      wordsPlural: 'woorden',
       statusReady: 'Let op: vergeet niet regelmatig op "Opslaan (.docx)" te klikken om je bestand op te slaan.',
       statusSaved: 'Concept lokaal bewaard (om ',
       statusSavedEnd: ') — vergeet niet op "Opslaan (.docx)" te klikken om je bestand op te slaan.',
@@ -168,6 +185,8 @@
     },
     en: {
       title: 'Exam Word Processor',
+      undoTitle: 'Undo (Ctrl+Z)',
+      redoTitle: 'Redo (Ctrl+Y)',
       heading: '<b>Heading</b>',
       normal: 'Normal',
       bullet: '• List',
@@ -181,6 +200,8 @@
       openBtn: 'Open',
       exportBtn: 'Save (.docx)',
       langBtn: 'NL',
+      wordsSingular: 'word',
+      wordsPlural: 'words',
       statusReady: 'Note: do not forget to click "Save (.docx)" regularly to save your file.',
       statusSaved: 'Draft cached in browser (at ',
       statusSavedEnd: ') — remember to click "Save (.docx)" to save your file.',
@@ -211,13 +232,71 @@
     return text !== '' && text !== stripTags(i18n.nl.placeholder) && text !== stripTags(i18n.en.placeholder);
   }
 
-  function saveState() {
+  function updateWordCount() {
+    const t = i18n[currentLang];
+    const raw = editor.innerText || editor.textContent || '';
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === stripTags(i18n.nl.placeholder) || trimmed === stripTags(i18n.en.placeholder)) {
+      document.getElementById('wordCount').textContent = `0 ${t.wordsPlural}`;
+      return;
+    }
+    const words = trimmed.split(/\s+/).filter(Boolean);
+    const count = words.length;
+    document.getElementById('wordCount').textContent = `${count} ${count === 1 ? t.wordsSingular : t.wordsPlural}`;
+  }
+
+  function updateUndoRedoButtons() {
+    document.getElementById('btnUndo').disabled = historyIndex <= 0;
+    document.getElementById('btnRedo').disabled = historyIndex >= historyStack.length - 1;
+  }
+
+  function recordHistory(force = false) {
+    const currentHtml = editor.innerHTML;
+    if (!force && historyIndex >= 0 && historyStack[historyIndex] === currentHtml) return;
+    if (historyIndex < historyStack.length - 1) {
+      historyStack = historyStack.slice(0, historyIndex + 1);
+    }
+    historyStack.push(currentHtml);
+    if (historyStack.length > MAX_HISTORY) {
+      historyStack.shift();
+    } else {
+      historyIndex++;
+    }
+    updateUndoRedoButtons();
+  }
+
+  function undoAction() {
+    clearTimeout(typingTimer);
+    recordHistory(false);
+    if (historyIndex > 0) {
+      historyIndex--;
+      editor.innerHTML = historyStack[historyIndex];
+      updateUndoRedoButtons();
+      saveState(false);
+      editor.focus();
+    }
+  }
+
+  function redoAction() {
+    clearTimeout(typingTimer);
+    if (historyIndex < historyStack.length - 1) {
+      historyIndex++;
+      editor.innerHTML = historyStack[historyIndex];
+      updateUndoRedoButtons();
+      saveState(false);
+      editor.focus();
+    }
+  }
+
+  function saveState(shouldRecord = true) {
     try {
       localStorage.setItem(STORAGE_KEY_CONTENT, editor.innerHTML);
       const timeStr = new Date().toTimeString().slice(0, 5);
       const t = i18n[currentLang];
-      document.getElementById('statusBar').textContent = t.statusSaved + timeStr + t.statusSavedEnd;
+      document.getElementById('statusText').textContent = t.statusSaved + timeStr + t.statusSavedEnd;
     } catch (e) {}
+    updateWordCount();
+    if (shouldRecord) recordHistory(false);
   }
 
   function applyLanguageUI(lang) {
@@ -227,6 +306,8 @@
 
     document.documentElement.lang = currentLang;
     document.title = t.title;
+    document.getElementById('btnUndo').title = t.undoTitle;
+    document.getElementById('btnRedo').title = t.redoTitle;
     document.getElementById('btnHeading').innerHTML = t.heading;
     document.getElementById('btnNormal').textContent = t.normal;
     document.getElementById('btnBullet').textContent = t.bullet;
@@ -240,12 +321,13 @@
     document.getElementById('btnOpen').textContent = t.openBtn;
     document.getElementById('btnExport').textContent = t.exportBtn;
     document.getElementById('btnLang').textContent = t.langBtn;
-    document.getElementById('statusBar').textContent = t.statusReady;
+    document.getElementById('statusText').textContent = t.statusReady;
 
     const currentText = editor.textContent.trim();
     if (currentText === '' || currentText === stripTags(oldPlaceholder)) {
       editor.innerHTML = `<p>${t.placeholder}</p>`;
     }
+    updateWordCount();
   }
 
   function toggleLang() {
@@ -265,9 +347,76 @@
         editor.innerHTML = savedContent;
       }
     } catch (e) {}
+    updateWordCount();
+    recordHistory(true);
   })();
 
-  editor.addEventListener('input', saveState);
+  editor.addEventListener('input', () => {
+    saveState(false);
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(() => recordHistory(false), 400);
+  });
+
+  // Sneltoetsen Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z koppelen aan eigen undo-stack
+  editor.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        undoAction();
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        redoAction();
+      }
+    }
+  });
+
+  // Schoon plakken: voorkom opmaakrommel uit Remindo en verklein geplakte screenshots
+  function compressAndInsertImage(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const MAX_W = 800;
+        let w = img.width;
+        let h = img.height;
+        if (w > MAX_W) {
+          h = Math.round(h * (MAX_W / w));
+          w = MAX_W;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        const compressedUrl = canvas.toDataURL('image/jpeg', 0.85);
+        recordHistory(false);
+        document.execCommand('insertHTML', false, `<img src="${compressedUrl}">`);
+        saveState(true);
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  editor.addEventListener('paste', (e) => {
+    const items = e.clipboardData ? Array.from(e.clipboardData.items) : [];
+    const imgItem = items.find(it => it.type.startsWith('image/'));
+    if (imgItem) {
+      e.preventDefault();
+      const file = imgItem.getAsFile();
+      if (file) compressAndInsertImage(file);
+      return;
+    }
+
+    const plainText = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+    if (plainText) {
+      e.preventDefault();
+      recordHistory(false);
+      document.execCommand('insertText', false, plainText);
+      saveState(true);
+    }
+  });
 
   document.querySelectorAll('.toolbar button').forEach(btn => {
     btn.addEventListener('mousedown', e => e.preventDefault());
@@ -288,10 +437,11 @@
   }
 
   function insertChar(char) {
+    recordHistory(false);
     editor.focus();
     document.execCommand('insertText', false, char);
     document.getElementById('charMenu').classList.remove('show');
-    saveState();
+    saveState(true);
   }
 
   document.addEventListener('click', (e) => {
@@ -311,9 +461,12 @@
   function clearEditor() {
     const t = i18n[currentLang];
     if (hasMeaningfulContent() && !confirm(t.confirmClear)) return;
+    recordHistory(false);
     editor.innerHTML = `<p>${t.placeholder}</p>`;
     try { localStorage.removeItem(STORAGE_KEY_CONTENT); } catch (e) {}
-    document.getElementById('statusBar').textContent = t.statusReady;
+    document.getElementById('statusText').textContent = t.statusReady;
+    updateWordCount();
+    recordHistory(true);
     editor.focus();
   }
 
@@ -332,9 +485,10 @@
   }
 
   function cmd(command, value = null) {
+    recordHistory(false);
     document.execCommand(command, false, value);
     editor.focus();
-    saveState();
+    saveState(true);
   }
 
   function insertTable() {
@@ -342,6 +496,7 @@
     const rows = parseInt(prompt(t.promptRows, "3"), 10);
     const cols = parseInt(prompt(t.promptCols, "3"), 10);
     if (!rows || !cols || rows < 1 || cols < 1) return;
+    recordHistory(false);
     let html = '<table><tbody>';
     for (let r = 0; r < rows; r++) {
       html += '<tr>';
@@ -350,7 +505,7 @@
     }
     html += '</tbody></table><p><br></p>';
     document.execCommand('insertHTML', false, html);
-    saveState();
+    saveState(true);
   }
 
   function getActiveTableCell() {
@@ -384,17 +539,19 @@
   function addRow() {
     const cell = getActiveTableCell();
     if (!cell) return alert(i18n[currentLang].alertTable);
+    recordHistory(false);
     const row = cell.parentNode;
     const newRow = row.cloneNode(true);
     Array.from(newRow.cells).forEach(c => c.innerHTML = '<br>');
     row.parentNode.insertBefore(newRow, row.nextSibling);
     if (newRow.cells[cell.cellIndex]) focusCell(newRow.cells[cell.cellIndex]);
-    saveState();
+    saveState(true);
   }
 
   function deleteRow() {
     const cell = getActiveTableCell();
     if (!cell) return alert(i18n[currentLang].alertTable);
+    recordHistory(false);
     const row = cell.parentNode;
     const table = cell.closest('table');
     const colIdx = cell.cellIndex;
@@ -407,12 +564,13 @@
       row.remove();
       if (nextRow && nextRow.cells[colIdx]) focusCell(nextRow.cells[colIdx]);
     }
-    saveState();
+    saveState(true);
   }
 
   function addCol() {
     const cell = getActiveTableCell();
     if (!cell) return alert(i18n[currentLang].alertTable);
+    recordHistory(false);
     const colIndex = cell.cellIndex;
     const row = cell.parentNode;
     const table = cell.closest('table');
@@ -421,12 +579,13 @@
       newCell.innerHTML = '<br>';
     });
     if (row.cells[colIndex + 1]) focusCell(row.cells[colIndex + 1]);
-    saveState();
+    saveState(true);
   }
 
   function deleteCol() {
     const cell = getActiveTableCell();
     if (!cell) return alert(i18n[currentLang].alertTable);
+    recordHistory(false);
     const colIndex = cell.cellIndex;
     const row = cell.parentNode;
     const table = cell.closest('table');
@@ -441,7 +600,7 @@
       const nextCell = row.cells[colIndex] || row.cells[colIndex - 1];
       if (nextCell) focusCell(nextCell);
     }
-    saveState();
+    saveState(true);
   }
 
   // --- Bestaand .DOCX bestand uitpakken en inlezen (inclusief lijsten, kleuren, highlights en afbeeldingen) ---
@@ -711,9 +870,10 @@
   }
 
   window.importDocxBuffer = async function(arrayBuffer) {
+    recordHistory(false);
     const entries = await extractAllZipEntries(arrayBuffer);
     editor.innerHTML = docxEntriesToHtml(entries);
-    saveState();
+    saveState(true);
   };
 
   // --- HTML naar echte .DOCX (OpenXML + ZIP) generator ---
@@ -976,27 +1136,27 @@
       cleanName += '.docx';
     }
 
-    saveState();
+    saveState(true);
     const mediaList = [];
     const docXml = htmlToDocumentXml(editor, mediaList);
 
     const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
       <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-        <Default ContentType="application/vnd.openxmlformats-package.relationships+xml" Extension="rels"/>
-        <Default ContentType="application/xml" Extension="xml"/>
-        <Default ContentType="image/png" Extension="png"/>
-        <Default ContentType="image/jpeg" Extension="jpg"/>
-        <Default ContentType="image/gif" Extension="gif"/>
-        <Override ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml" PartName="/word/document.xml"/>
+        <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+        <Default Extension="xml" ContentType="application/xml"/>
+        <Default Extension="png" ContentType="image/png"/>
+        <Default Extension="jpg" ContentType="image/jpeg"/>
+        <Default Extension="gif" ContentType="image/gif"/>
+        <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
       </Types>`;
 
     const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
       <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-        <Relationship Id="rId1" Target="word/document.xml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"/>
+        <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
       </Relationships>`;
 
     const docRelsItems = mediaList.map(m =>
-      `<Relationship Id="${m.rId}" Target="${m.fileName}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"/>`
+      `<Relationship Id="${m.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${m.fileName}"/>`
     ).join('');
 
     const docRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -1028,7 +1188,7 @@
     document.body.removeChild(a);
 
     const timeStr = new Date().toTimeString().slice(0, 5);
-    document.getElementById('statusBar').textContent = `${t.statusDownloaded}${timeStr} (${cleanName})`;
+    document.getElementById('statusText').textContent = `${t.statusDownloaded}${timeStr} (${cleanName})`;
   }
 </script>
 
@@ -1236,7 +1396,7 @@
       }
 
       editor.innerHTML = htmlParts.join('') || '<p><br></p>';
-      saveState();
+      saveState(true);
     } catch (err) {
       console.error(err);
       alert(getErrorMsg() + '\n\n' + err.message);
