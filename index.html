@@ -10,7 +10,7 @@
       position: sticky;
       top: 10px;
       z-index: 100;
-      max-width: 1140px;
+      max-width: 1180px;
       margin: 0 auto 10px auto;
       background: #fff;
       padding: 8px 12px;
@@ -42,7 +42,7 @@
       display: none; position: fixed; z-index: 200; background: #fff;
       border: 1px solid #ccc; border-radius: 6px; padding: 5px;
       box-shadow: 0 4px 12px rgba(0,0,0,0.18);
-      flex-direction: column; gap: 3px; min-width: 135px;
+      flex-direction: column; gap: 3px; min-width: 140px;
     }
     .dropdown-menu.show { display: flex; }
     .dropdown-menu button {
@@ -50,6 +50,21 @@
     }
     .dropdown-menu button:hover { background: #eef3fc; color: #0b57d0; }
     .dropdown-menu hr { border: 0; border-top: 1px solid #eee; margin: 2px 0; width: 100%; }
+
+    /* Kleurenpalet-menu */
+    .color-menu {
+      display: none; position: fixed; z-index: 200; background: #fff;
+      border: 1px solid #ccc; border-radius: 6px; padding: 6px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.18);
+      flex-direction: row; gap: 5px; align-items: center;
+    }
+    .color-menu.show { display: flex; }
+    .color-swatch {
+      width: 24px; height: 24px; padding: 0; border-radius: 4px;
+      border: 1px solid #999; display: inline-flex; align-items: center; justify-content: center;
+      font-size: 12px; font-weight: bold;
+    }
+    .color-swatch:hover { transform: scale(1.12); border-color: #000; }
 
     /* Speciaal karakter raster */
     .char-menu {
@@ -113,6 +128,31 @@
   <button id="btnBold" onclick="cmd('bold')"><b>B</b></button>
   <button id="btnItalic" onclick="cmd('italic')"><i>I</i></button>
   <button id="btnUnderline" onclick="cmd('underline')"><u>U</u></button>
+
+  <!-- Tekstkleur -->
+  <div class="dropdown">
+    <button id="btnTextColor" onclick="toggleDropdown(event, 'textColorMenu')" title="Tekstkleur"><span style="color:#d93025;font-weight:bold;border-bottom:2px solid #d93025;">A</span> ▾</button>
+    <div id="textColorMenu" class="color-menu">
+      <button class="color-swatch" style="background:#000000;" onclick="applyTextColor('#000000')" title="Zwart"></button>
+      <button class="color-swatch" style="background:#5f6368;" onclick="applyTextColor('#5f6368')" title="Grijs"></button>
+      <button class="color-swatch" style="background:#ff0000;" onclick="applyTextColor('#ff0000')" title="Rood"></button>
+      <button class="color-swatch" style="background:#0000ff;" onclick="applyTextColor('#0000ff')" title="Blauw"></button>
+      <button class="color-swatch" style="background:#008000;" onclick="applyTextColor('#008000')" title="Groen"></button>
+      <button class="color-swatch" style="background:#ffa500;" onclick="applyTextColor('#ffa500')" title="Oranje"></button>
+    </div>
+  </div>
+
+  <!-- Arceren / Markeren -->
+  <div class="dropdown">
+    <button id="btnHighlight" onclick="toggleDropdown(event, 'highlightMenu')" title="Tekst arceren"><span style="background:#ffff00;padding:0 3px;font-weight:bold;">ab</span> ▾</button>
+    <div id="highlightMenu" class="color-menu">
+      <button class="color-swatch" style="background:#ffffff;color:#b02a37;" onclick="applyHighlight('transparent')" title="Geen markering">✕</button>
+      <button class="color-swatch" style="background:#ffff00;" onclick="applyHighlight('#ffff00')" title="Geel"></button>
+      <button class="color-swatch" style="background:#00ff00;" onclick="applyHighlight('#00ff00')" title="Groen"></button>
+      <button class="color-swatch" style="background:#00ffff;" onclick="applyHighlight('#00ffff')" title="Lichtblauw"></button>
+      <button class="color-swatch" style="background:#ff00ff;" onclick="applyHighlight('#ff00ff')" title="Roze"></button>
+    </div>
+  </div>
 
   <button id="btnAlignLeft" onclick="cmd('justifyLeft')" title="Links uitlijnen">⇤</button>
   <button id="btnAlignCenter" onclick="cmd('justifyCenter')" title="Centreren">↔</button>
@@ -195,6 +235,7 @@
 
   try {
     document.execCommand('defaultParagraphSeparator', false, 'p');
+    document.execCommand('styleWithCSS', false, true);
   } catch (e) {}
 
   const i18n = {
@@ -203,6 +244,8 @@
       undoTitle: 'Ongedaan maken (Ctrl+Z)',
       redoTitle: 'Opnieuw uitvoeren (Ctrl+Y)',
       fontTitle: 'Lettertype',
+      textColorTitle: 'Tekstkleur',
+      highlightTitle: 'Tekst arceren',
       alignLeftTitle: 'Links uitlijnen',
       alignCenterTitle: 'Centreren',
       alignRightTitle: 'Rechts uitlijnen',
@@ -242,6 +285,8 @@
       undoTitle: 'Undo (Ctrl+Z)',
       redoTitle: 'Redo (Ctrl+Y)',
       fontTitle: 'Font family',
+      textColorTitle: 'Text color',
+      highlightTitle: 'Highlight text',
       alignLeftTitle: 'Align left',
       alignCenterTitle: 'Align center',
       alignRightTitle: 'Align right',
@@ -300,12 +345,33 @@
 
     recordHistory(false);
     if (hasSelection) {
+      try { document.execCommand('styleWithCSS', false, true); } catch (e) {}
       document.execCommand('fontName', false, fontName);
       editor.focus();
     } else {
       applyDocumentFont(fontName, true);
       editor.focus();
     }
+    saveState(true);
+  }
+
+  function applyTextColor(hexColor) {
+    closeAllDropdowns();
+    recordHistory(false);
+    try { document.execCommand('styleWithCSS', false, true); } catch (e) {}
+    document.execCommand('foreColor', false, hexColor);
+    editor.focus();
+    saveState(true);
+  }
+
+  function applyHighlight(bgColor) {
+    closeAllDropdowns();
+    recordHistory(false);
+    try { document.execCommand('styleWithCSS', false, true); } catch (e) {}
+    if (!document.execCommand('hiliteColor', false, bgColor)) {
+      document.execCommand('backColor', false, bgColor);
+    }
+    editor.focus();
     saveState(true);
   }
 
@@ -400,6 +466,8 @@
     document.getElementById('btnUndo').title = t.undoTitle;
     document.getElementById('btnRedo').title = t.redoTitle;
     document.getElementById('fontSelect').title = t.fontTitle;
+    document.getElementById('btnTextColor').title = t.textColorTitle;
+    document.getElementById('btnHighlight').title = t.highlightTitle;
     document.getElementById('btnAlignLeft').title = t.alignLeftTitle;
     document.getElementById('btnAlignCenter').title = t.alignCenterTitle;
     document.getElementById('btnAlignRight').title = t.alignRightTitle;
@@ -521,9 +589,8 @@
     btn.addEventListener('mousedown', e => e.preventDefault());
   });
 
-  // --- Uniforme dropdown-bediening ---
   function closeAllDropdowns() {
-    document.querySelectorAll('.dropdown-menu, .char-menu').forEach(m => m.classList.remove('show'));
+    document.querySelectorAll('.dropdown-menu, .color-menu, .char-menu').forEach(m => m.classList.remove('show'));
   }
 
   function toggleDropdown(e, menuId) {
@@ -772,20 +839,17 @@
 
   function detectDocxFont(entries) {
     const dec = new TextDecoder();
-    // 1. Controleer word/theme/theme1.xml (hier bewaart Word het standaard lettertype bij Office-thema's)
     if (entries['word/theme/theme1.xml']) {
       const themeStr = dec.decode(entries['word/theme/theme1.xml']);
       const minorMatch = themeStr.match(/<a:minorFont>[\s\S]*?<a:latin[^>]*typeface="([^"]+)"/i);
       if (minorMatch && /calibri/i.test(minorMatch[1])) return 'Calibri';
       if (minorMatch && /arial/i.test(minorMatch[1])) return 'Arial';
     }
-    // 2. Controleer word/styles.xml (docDefaults en Normal stijl)
     if (entries['word/styles.xml']) {
       const stylesStr = dec.decode(entries['word/styles.xml']);
       if (/calibri/i.test(stylesStr)) return 'Calibri';
       if (/arial/i.test(stylesStr)) return 'Arial';
     }
-    // 3. Controleer word/document.xml
     if (entries['word/document.xml']) {
       const docStr = dec.decode(entries['word/document.xml']);
       if (/calibri/i.test(docStr)) return 'Calibri';
@@ -1092,8 +1156,8 @@
         .join('')
         .toUpperCase();
     }
-    const named = { yellow: 'FFFF00', red: 'FF0000', blue: '0000FF', green: '008000', lime: '00FF00', cyan: '00FFFF', magenta: 'FF00FF', orange: 'FFA500', gray: '808080', grey: '808080' };
-    return named[c] || null;
+    const named = { yellow: 'FFFF00', red: 'FF0000', blue: '0000FF', green: '008000', lime: '00FF00', cyan: '00FFFF', magenta: 'FF00FF', orange: 'FFA500', gray: '808080', grey: '808080', black: '000000', transparent: null };
+    return named.hasOwnProperty(c) ? named[c] : null;
   }
 
   function hexToWordHighlight(hex) {
@@ -1143,9 +1207,15 @@
           if (tag === 'I' || tag === 'EM') nextStyle.i = true;
           if (tag === 'U') nextStyle.u = true;
           if (tag === 'MARK') nextStyle.bg = 'FFFF00';
-          if (tag === 'FONT' && child.getAttribute('face')) {
-            if (/calibri/i.test(child.getAttribute('face'))) nextStyle.font = 'Calibri';
-            else if (/arial/i.test(child.getAttribute('face'))) nextStyle.font = 'Arial';
+          if (tag === 'FONT') {
+            if (child.getAttribute('face')) {
+              if (/calibri/i.test(child.getAttribute('face'))) nextStyle.font = 'Calibri';
+              else if (/arial/i.test(child.getAttribute('face'))) nextStyle.font = 'Arial';
+            }
+            if (child.getAttribute('color')) {
+              const cHex = cssColorToHex(child.getAttribute('color'));
+              if (cHex) nextStyle.color = cHex;
+            }
           }
           if (child.style) {
             if (child.style.fontFamily) {
@@ -1154,8 +1224,10 @@
             }
             const cHex = cssColorToHex(child.style.color);
             if (cHex) nextStyle.color = cHex;
-            const bgHex = cssColorToHex(child.style.backgroundColor);
-            if (bgHex && child.style.backgroundColor !== 'transparent') nextStyle.bg = bgHex;
+            if (child.style.backgroundColor) {
+              const bgHex = cssColorToHex(child.style.backgroundColor);
+              nextStyle.bg = bgHex; // null bij transparent wist eventuele bovenliggende markering
+            }
           }
           xml += serializeRuns(child, nextStyle, mediaList);
         }
