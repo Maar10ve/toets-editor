@@ -10,7 +10,7 @@
       position: sticky;
       top: 10px;
       z-index: 100;
-      max-width: 1180px;
+      max-width: 1220px;
       margin: 0 auto 10px auto;
       background: #fff;
       padding: 8px 12px;
@@ -23,7 +23,7 @@
       overflow-x: auto;
     }
     button, select.font-select {
-      padding: 5px 9px; border: 1px solid #ccc; background: #fafafa; border-radius: 4px;
+      padding: 5px 8px; border: 1px solid #ccc; background: #fafafa; border-radius: 4px;
       cursor: pointer; font-size: 13px; white-space: nowrap;
     }
     button:hover:not(:disabled), select.font-select:hover { background: #e9ecef; }
@@ -133,6 +133,15 @@
     <option value="Calibri">Calibri</option>
   </select>
 
+  <select id="fontSizeSelect" class="font-select" onchange="changeFontSize(this.value)" title="Tekengrootte">
+    <option value="9">9 pt</option>
+    <option value="10">10 pt</option>
+    <option value="11" selected>11 pt</option>
+    <option value="12">12 pt</option>
+    <option value="14">14 pt</option>
+    <option value="16">16 pt</option>
+  </select>
+
   <button id="btnHeading" onclick="cmd('formatBlock', 'H2')"><b>Kop</b></button>
   <button id="btnNormal" onclick="cmd('formatBlock', 'P')">Normaal</button>
   <button id="btnBold" onclick="cmd('bold')"><b>B</b></button>
@@ -236,8 +245,10 @@
   const STORAGE_KEY_CONTENT = 'schoolyear_editor_content_v1';
   const STORAGE_KEY_LANG = 'schoolyear_editor_lang_v1';
   const STORAGE_KEY_FONT = 'schoolyear_editor_font_v1';
+  const STORAGE_KEY_SIZE = 'schoolyear_editor_size_v1';
   let currentLang = 'nl';
   let currentFont = 'Arial';
+  let currentSizePt = 11;
 
   const MAX_HISTORY = 50;
   let historyStack = [];
@@ -255,6 +266,7 @@
       undoTitle: 'Ongedaan maken (Ctrl+Z)',
       redoTitle: 'Opnieuw uitvoeren (Ctrl+Y)',
       fontTitle: 'Lettertype',
+      fontSizeTitle: 'Tekengrootte',
       textColorTitle: 'Tekstkleur',
       highlightTitle: 'Tekst arceren',
       alignLeftTitle: 'Links uitlijnen',
@@ -298,6 +310,7 @@
       undoTitle: 'Undo (Ctrl+Z)',
       redoTitle: 'Redo (Ctrl+Y)',
       fontTitle: 'Font family',
+      fontSizeTitle: 'Font size',
       textColorTitle: 'Text color',
       highlightTitle: 'Highlight text',
       alignLeftTitle: 'Align left',
@@ -354,6 +367,20 @@
     }
   }
 
+  function applyDocumentFontSize(sizePt, savePref = true) {
+    const parsed = parseFloat(sizePt);
+    currentSizePt = (parsed && parsed >= 6 && parsed <= 72) ? parsed : 11;
+    const selEl = document.getElementById('fontSizeSelect');
+    const roundedStr = String(Math.round(currentSizePt));
+    if (Array.from(selEl.options).some(o => o.value === roundedStr)) {
+      selEl.value = roundedStr;
+    }
+    editor.style.fontSize = `${currentSizePt}pt`;
+    if (savePref) {
+      try { localStorage.setItem(STORAGE_KEY_SIZE, String(currentSizePt)); } catch (e) {}
+    }
+  }
+
   function changeFont(fontName) {
     const sel = window.getSelection();
     const hasSelection = sel && sel.rangeCount > 0 && !sel.isCollapsed && editor.contains(sel.anchorNode);
@@ -365,6 +392,30 @@
       editor.focus();
     } else {
       applyDocumentFont(fontName, true);
+      editor.focus();
+    }
+    saveState(true);
+  }
+
+  function changeFontSize(sizePt) {
+    const sel = window.getSelection();
+    const hasSelection = sel && sel.rangeCount > 0 && !sel.isCollapsed && editor.contains(sel.anchorNode);
+
+    recordHistory(false);
+    if (hasSelection) {
+      const span = document.createElement('span');
+      span.style.fontSize = `${sizePt}pt`;
+      const range = sel.getRangeAt(0);
+      const fragment = range.extractContents();
+      span.appendChild(fragment);
+      range.insertNode(span);
+      sel.removeAllRanges();
+      const newRange = document.createRange();
+      newRange.selectNodeContents(span);
+      sel.addRange(newRange);
+      editor.focus();
+    } else {
+      applyDocumentFontSize(sizePt, true);
       editor.focus();
     }
     saveState(true);
@@ -541,6 +592,7 @@
     document.getElementById('btnUndo').title = t.undoTitle;
     document.getElementById('btnRedo').title = t.redoTitle;
     document.getElementById('fontSelect').title = t.fontTitle;
+    document.getElementById('fontSizeSelect').title = t.fontSizeTitle;
     document.getElementById('btnTextColor').title = t.textColorTitle;
     document.getElementById('btnHighlight').title = t.highlightTitle;
     document.getElementById('btnAlignLeft').title = t.alignLeftTitle;
@@ -586,6 +638,10 @@
       const savedFont = localStorage.getItem(STORAGE_KEY_FONT);
       if (savedFont === 'Calibri' || savedFont === 'Arial') {
         applyDocumentFont(savedFont, false);
+      }
+      const savedSize = localStorage.getItem(STORAGE_KEY_SIZE);
+      if (savedSize) {
+        applyDocumentFontSize(savedSize, false);
       }
       const savedContent = localStorage.getItem(STORAGE_KEY_CONTENT);
       if (savedContent && savedContent.trim() !== '') {
@@ -913,24 +969,34 @@
     return btoa(bin);
   }
 
-  function detectDocxFont(entries) {
+  function detectDocxDefaults(entries) {
     const dec = new TextDecoder();
+    let font = 'Arial';
+    let sizePt = 11;
+
     if (entries['word/theme/theme1.xml']) {
       const themeStr = dec.decode(entries['word/theme/theme1.xml']);
       const minorMatch = themeStr.match(/<a:minorFont>[\s\S]*?<a:latin[^>]*typeface="([^"]+)"/i);
-      if (minorMatch && /calibri/i.test(minorMatch[1])) return 'Calibri';
-      if (minorMatch && /arial/i.test(minorMatch[1])) return 'Arial';
+      if (minorMatch && /calibri/i.test(minorMatch[1])) font = 'Calibri';
+      else if (minorMatch && /arial/i.test(minorMatch[1])) font = 'Arial';
     }
+
     if (entries['word/styles.xml']) {
       const stylesStr = dec.decode(entries['word/styles.xml']);
-      if (/calibri/i.test(stylesStr)) return 'Calibri';
-      if (/arial/i.test(stylesStr)) return 'Arial';
+      if (font === 'Arial' && /calibri/i.test(stylesStr)) font = 'Calibri';
+
+      const docDefMatch = stylesStr.match(/<w:rPrDefault>[\s\S]*?<w:sz\s+w:val="(\d+)"/i);
+      if (docDefMatch) {
+        sizePt = parseInt(docDefMatch[1], 10) / 2;
+      }
     }
-    if (entries['word/document.xml']) {
+
+    if (font === 'Arial' && entries['word/document.xml']) {
       const docStr = dec.decode(entries['word/document.xml']);
-      if (/calibri/i.test(docStr)) return 'Calibri';
+      if (/calibri/i.test(docStr)) font = 'Calibri';
     }
-    return 'Arial';
+
+    return { font, sizePt };
   }
 
   function getNumberingFormats(entries) {
@@ -984,13 +1050,13 @@
     black: '#000000'
   };
 
-  function parseDocxRuns(pNode, mediaMap, docBaseFont) {
+  function parseDocxRuns(pNode, mediaMap, docBaseFont, docBaseSizePt) {
     let html = '';
     Array.from(pNode.childNodes).forEach(child => {
       if (child.localName === 'r') {
         const rPr = Array.from(child.childNodes).find(n => n.localName === 'rPr');
         let isB = false, isI = false, isU = false;
-        let textColor = '', bgColor = '', fontFamily = '';
+        let textColor = '', bgColor = '', fontFamily = '', fontSizePt = null;
 
         if (rPr) {
           Array.from(rPr.childNodes).forEach(prop => {
@@ -1006,6 +1072,10 @@
               } else if (/arial/i.test(f)) {
                 fontFamily = getCssFontStack('Arial');
               }
+            }
+            if (prop.localName === 'sz') {
+              const halfPt = parseInt(prop.getAttribute('w:val') || prop.getAttribute('val') || '0', 10);
+              if (halfPt > 0) fontSizePt = halfPt / 2;
             }
             if (prop.localName === 'color') {
               const val = (prop.getAttribute('w:val') || prop.getAttribute('val') || '').replace('#', '');
@@ -1058,12 +1128,15 @@
             if (fontFamily && fontFamily !== getCssFontStack(docBaseFont)) {
               styles.push(`font-family:${fontFamily}`);
             }
+            if (fontSizePt && fontSizePt !== docBaseSizePt) {
+              styles.push(`font-size:${fontSizePt}pt`);
+            }
             if (styles.length) runHtml = `<span style="${styles.join(';')}">${runHtml}</span>`;
           }
           html += runHtml;
         }
       } else if (child.localName === 'hyperlink') {
-        html += parseDocxRuns(child, mediaMap, docBaseFont);
+        html += parseDocxRuns(child, mediaMap, docBaseFont, docBaseSizePt);
       }
     });
     return html;
@@ -1075,8 +1148,9 @@
     const docXmlStr = dec.decode(entries['word/document.xml']);
     const numFormats = getNumberingFormats(entries);
 
-    const detectedFont = detectDocxFont(entries);
-    applyDocumentFont(detectedFont, true);
+    const defaults = detectDocxDefaults(entries);
+    applyDocumentFont(defaults.font, true);
+    applyDocumentFontSize(defaults.sizePt, true);
 
     const mediaMap = {};
     if (entries['word/_rels/document.xml.rels']) {
@@ -1136,7 +1210,7 @@
           }
         }
 
-        const inner = parseDocxRuns(node, mediaMap, detectedFont) || '<br>';
+        const inner = parseDocxRuns(node, mediaMap, defaults.font, defaults.sizePt) || '<br>';
         const alignAttr = align ? ` style="text-align:${align}"` : '';
 
         if (listTag) {
@@ -1159,7 +1233,7 @@
             Array.from(tr.childNodes).forEach(tc => {
               if (tc.localName === 'tc') {
                 const cellPs = Array.from(tc.childNodes).filter(n => n.localName === 'p');
-                const cellHtml = cellPs.map(p => parseDocxRuns(p, mediaMap, detectedFont)).filter(Boolean).join('<br>') || '<br>';
+                const cellHtml = cellPs.map(p => parseDocxRuns(p, mediaMap, defaults.font, defaults.sizePt)).filter(Boolean).join('<br>') || '<br>';
                 resultHtml += `<td>${cellHtml}</td>`;
               }
             });
@@ -1243,6 +1317,20 @@
     return named.hasOwnProperty(c) ? named[c] : null;
   }
 
+  function cssSizeToHalfPt(cssSize) {
+    if (!cssSize) return null;
+    const s = cssSize.trim().toLowerCase();
+    if (s.endsWith('pt')) {
+      const pt = parseFloat(s);
+      return pt > 0 ? Math.round(pt * 2) : null;
+    }
+    if (s.endsWith('px')) {
+      const px = parseFloat(s);
+      return px > 0 ? Math.round((px * 0.75) * 2) : null;
+    }
+    return null;
+  }
+
   function hexToWordHighlight(hex) {
     const map = {
       FFFF00: 'yellow', '00FF00': 'green', '00FFFF': 'cyan', FF00FF: 'magenta',
@@ -1260,11 +1348,16 @@
         const text = child.nodeValue;
         if (text) {
           const activeFont = style.font || currentFont;
+          const activeSz = style.sz || Math.round(currentSizePt * 2);
           let rPr = `<w:rFonts w:ascii="${activeFont}" w:hAnsi="${activeFont}" w:cs="${activeFont}"/>`;
           if (style.b) rPr += '<w:b/>';
           if (style.i) rPr += '<w:i/>';
           if (style.u) rPr += '<w:u w:val="single"/>';
-          if (style.h) rPr += '<w:b/><w:sz w:val="32"/>';
+          if (style.h) {
+            rPr += '<w:b/><w:sz w:val="32"/><w:szCs w:val="32"/>';
+          } else {
+            rPr += `<w:sz w:val="${activeSz}"/><w:szCs w:val="${activeSz}"/>`;
+          }
           if (style.color) rPr += `<w:color w:val="${style.color}"/>`;
           if (style.bg) rPr += `<w:highlight w:val="${hexToWordHighlight(style.bg)}"/>`;
           xml += `<w:r><w:rPr>${rPr}</w:rPr><w:t xml:space="preserve">${escXml(text)}</w:t></w:r>`;
@@ -1305,6 +1398,8 @@
               if (/calibri/i.test(child.style.fontFamily)) nextStyle.font = 'Calibri';
               else if (/arial/i.test(child.style.fontFamily)) nextStyle.font = 'Arial';
             }
+            const halfPt = cssSizeToHalfPt(child.style.fontSize);
+            if (halfPt) nextStyle.sz = halfPt;
             const cHex = cssColorToHex(child.style.color);
             if (cHex) nextStyle.color = cHex;
             if (child.style.backgroundColor) {
@@ -1330,6 +1425,7 @@
 
   function htmlToDocumentXml(root, mediaList) {
     let bodyXml = '';
+    const defaultHalfPt = Math.round(currentSizePt * 2);
     function walk(container) {
       container.childNodes.forEach(node => {
         if (node.nodeType === 3) {
@@ -1360,7 +1456,7 @@
           node.querySelectorAll(':scope > li').forEach(li => {
             const prefix = tag === 'OL' ? `${idx++}. ` : (isDash ? '- ' : '• ');
             const jcXml = getAlignXml(li);
-            bodyXml += `<w:p><w:pPr><w:ind w:left="720"/>${jcXml}</w:pPr><w:r><w:rPr><w:rFonts w:ascii="${currentFont}" w:hAnsi="${currentFont}" w:cs="${currentFont}"/></w:rPr><w:t xml:space="preserve">${prefix}</w:t></w:r>${serializeRuns(li, {}, mediaList)}</w:p>`;
+            bodyXml += `<w:p><w:pPr><w:ind w:left="720"/>${jcXml}</w:pPr><w:r><w:rPr><w:rFonts w:ascii="${currentFont}" w:hAnsi="${currentFont}" w:cs="${currentFont}"/><w:sz w:val="${defaultHalfPt}"/><w:szCs w:val="${defaultHalfPt}"/></w:rPr><w:t xml:space="preserve">${prefix}</w:t></w:r>${serializeRuns(li, {}, mediaList)}</w:p>`;
           });
         } else if (tag === 'TABLE') {
           bodyXml += `<w:tbl><w:tblPr><w:tblW w:w="9072" w:type="dxa"/><w:tblBorders>
