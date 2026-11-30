@@ -42,7 +42,7 @@
       display: none; position: fixed; z-index: 200; background: #fff;
       border: 1px solid #ccc; border-radius: 6px; padding: 5px;
       box-shadow: 0 4px 12px rgba(0,0,0,0.18);
-      flex-direction: column; gap: 3px; min-width: 140px;
+      flex-direction: column; gap: 3px; min-width: 145px;
     }
     .dropdown-menu.show { display: flex; }
     .dropdown-menu button {
@@ -114,6 +114,9 @@
     #editor ul, #editor ol {
       padding-left: 24px;
     }
+    #editor ul.dash-list {
+      list-style-type: '-  ';
+    }
     #editor img { max-width: 100%; height: auto; display: block; margin: 10px 0; }
     table { border-collapse: collapse; width: 100%; margin: 12px 0; }
     td, th { border: 1px solid #333; padding: 6px 10px; min-width: 50px; }
@@ -169,7 +172,8 @@
   <div class="dropdown">
     <button id="btnListMenu" onclick="toggleDropdown(event, 'listMenu')">Lijst ▾</button>
     <div id="listMenu" class="dropdown-menu">
-      <button id="btnBullet" onclick="runDropdownCmd('insertUnorderedList')">• Opsomming</button>
+      <button id="btnBullet" onclick="runDropdownFn(insertBulletList)">• Opsomming</button>
+      <button id="btnDashList" onclick="runDropdownFn(insertDashList)">- Streepjeslijst</button>
       <button id="btnNumber" onclick="runDropdownCmd('insertOrderedList')">1. Genummerd</button>
     </div>
   </div>
@@ -260,6 +264,7 @@
       normal: 'Normaal',
       listMenu: 'Lijst ▾',
       bullet: '• Opsomming',
+      dashList: '- Streepjeslijst',
       number: '1. Genummerd',
       tableMenu: 'Tabel ▾',
       table: '+ Nieuwe tabel',
@@ -273,6 +278,7 @@
       langBtn: 'EN',
       wordsSingular: 'woord',
       wordsPlural: 'woorden',
+      wordsSelected: 'geselecteerd',
       statusReady: 'Let op: vergeet niet regelmatig op "Opslaan (.docx)" te klikken om je bestand op te slaan.',
       statusSaved: 'Concept lokaal bewaard (om ',
       statusSavedEnd: ') — vergeet niet op "Opslaan (.docx)" te klikken om je bestand op te slaan.',
@@ -301,6 +307,7 @@
       normal: 'Normal',
       listMenu: 'List ▾',
       bullet: '• Bulleted list',
+      dashList: '- Dash list',
       number: '1. Numbered list',
       tableMenu: 'Table ▾',
       table: '+ New table',
@@ -314,6 +321,7 @@
       langBtn: 'NL',
       wordsSingular: 'word',
       wordsPlural: 'words',
+      wordsSelected: 'selected',
       statusReady: 'Note: do not forget to click "Save (.docx)" regularly to save your file.',
       statusSaved: 'Draft cached in browser (at ',
       statusSavedEnd: ') — remember to click "Save (.docx)" to save your file.',
@@ -382,6 +390,45 @@
     saveState(true);
   }
 
+  function getActiveUl() {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return null;
+    let node = sel.anchorNode;
+    while (node && node !== editor) {
+      if (node.nodeName === 'UL') return node;
+      node = node.parentNode;
+    }
+    return null;
+  }
+
+  function insertBulletList() {
+    recordHistory(false);
+    const existingUl = getActiveUl();
+    if (existingUl && existingUl.classList.contains('dash-list')) {
+      existingUl.classList.remove('dash-list');
+    } else {
+      document.execCommand('insertUnorderedList', false, null);
+      const newUl = getActiveUl();
+      if (newUl) newUl.classList.remove('dash-list');
+    }
+    editor.focus();
+    saveState(true);
+  }
+
+  function insertDashList() {
+    recordHistory(false);
+    const existingUl = getActiveUl();
+    if (existingUl) {
+      existingUl.classList.toggle('dash-list');
+    } else {
+      document.execCommand('insertUnorderedList', false, null);
+      const newUl = getActiveUl();
+      if (newUl) newUl.classList.add('dash-list');
+    }
+    editor.focus();
+    saveState(true);
+  }
+
   function stripTags(html) {
     const tmp = document.createElement('div');
     tmp.innerHTML = html;
@@ -396,18 +443,39 @@
     return text !== '' && text !== stripTags(i18n.nl.placeholder) && text !== stripTags(i18n.en.placeholder);
   }
 
+  function countWordsInString(str) {
+    const trimmed = (str || '').trim();
+    if (!trimmed || trimmed === stripTags(i18n.nl.placeholder) || trimmed === stripTags(i18n.en.placeholder)) {
+      return 0;
+    }
+    return trimmed.split(/\s+/).filter(Boolean).length;
+  }
+
   function updateWordCount() {
     const t = i18n[currentLang];
-    const raw = editor.innerText || editor.textContent || '';
-    const trimmed = raw.trim();
-    if (!trimmed || trimmed === stripTags(i18n.nl.placeholder) || trimmed === stripTags(i18n.en.placeholder)) {
-      document.getElementById('wordCount').textContent = `0 ${t.wordsPlural}`;
-      return;
+    const totalCount = countWordsInString(editor.innerText || editor.textContent || '');
+    const wordCountEl = document.getElementById('wordCount');
+
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && !sel.isCollapsed && editor.contains(sel.anchorNode)) {
+      const selectedCount = countWordsInString(sel.toString());
+      if (selectedCount > 0) {
+        wordCountEl.textContent = `${selectedCount} / ${totalCount} ${t.wordsPlural} (${t.wordsSelected})`;
+        return;
+      }
     }
-    const words = trimmed.split(/\s+/).filter(Boolean);
-    const count = words.length;
-    document.getElementById('wordCount').textContent = `${count} ${count === 1 ? t.wordsSingular : t.wordsPlural}`;
+
+    wordCountEl.textContent = `${totalCount} ${totalCount === 1 ? t.wordsSingular : t.wordsPlural}`;
   }
+
+  document.addEventListener('selectionchange', () => {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && editor.contains(sel.anchorNode)) {
+      updateWordCount();
+    } else if (!sel || sel.isCollapsed) {
+      updateWordCount();
+    }
+  });
 
   function updateUndoRedoButtons() {
     document.getElementById('btnUndo').disabled = historyIndex <= 0;
@@ -482,6 +550,7 @@
     document.getElementById('btnNormal').textContent = t.normal;
     document.getElementById('btnListMenu').textContent = t.listMenu;
     document.getElementById('btnBullet').textContent = t.bullet;
+    document.getElementById('btnDashList').textContent = t.dashList;
     document.getElementById('btnNumber').textContent = t.number;
     document.getElementById('btnTableMenu').textContent = t.tableMenu;
     document.getElementById('btnTable').textContent = t.table;
@@ -876,7 +945,14 @@
       const lvl0 = Array.from(abs.getElementsByTagNameNS('*', 'lvl')).find(l => (l.getAttribute('w:ilvl') || l.getAttribute('ilvl')) === '0');
       const numFmt = lvl0 ? lvl0.getElementsByTagNameNS('*', 'numFmt')[0] : null;
       const val = numFmt ? (numFmt.getAttribute('w:val') || numFmt.getAttribute('val') || 'bullet') : 'bullet';
-      abstractFormats[absId] = (val === 'bullet') ? 'ul' : 'ol';
+      const lvlText = lvl0 ? lvl0.getElementsByTagNameNS('*', 'lvlText')[0] : null;
+      const bulletChar = lvlText ? (lvlText.getAttribute('w:val') || lvlText.getAttribute('val') || '') : '';
+
+      if (val === 'bullet') {
+        abstractFormats[absId] = /^[-–—]$/.test(bulletChar.trim()) ? 'ul-dash' : 'ul';
+      } else {
+        abstractFormats[absId] = 'ol';
+      }
     });
 
     Array.from(numXml.getElementsByTagNameNS('*', 'num')).forEach(num => {
@@ -1027,7 +1103,7 @@
 
     const closeListIfOpen = () => {
       if (openListTag) {
-        resultHtml += `</${openListTag}>`;
+        resultHtml += openListTag.startsWith('ul') ? '</ul>' : '</ol>';
         openListTag = null;
       }
     };
@@ -1067,7 +1143,7 @@
           if (openListTag !== listTag) {
             closeListIfOpen();
             openListTag = listTag;
-            resultHtml += `<${openListTag}>`;
+            resultHtml += (openListTag === 'ul-dash') ? '<ul class="dash-list">' : `<${openListTag}>`;
           }
           resultHtml += `<li${alignAttr}>${inner}</li>`;
         } else {
@@ -1233,7 +1309,7 @@
             if (cHex) nextStyle.color = cHex;
             if (child.style.backgroundColor) {
               const bgHex = cssColorToHex(child.style.backgroundColor);
-              nextStyle.bg = bgHex; // null bij transparent wist eventuele bovenliggende markering
+              nextStyle.bg = bgHex;
             }
           }
           xml += serializeRuns(child, nextStyle, mediaList);
@@ -1280,8 +1356,9 @@
           bodyXml += `<w:p><w:pPr><w:spacing w:before="240" w:after="120"/>${jcXml}</w:pPr>${serializeRuns(node, { h: true }, mediaList)}</w:p>`;
         } else if (tag === 'UL' || tag === 'OL') {
           let idx = 1;
+          const isDash = tag === 'UL' && node.classList.contains('dash-list');
           node.querySelectorAll(':scope > li').forEach(li => {
-            const prefix = tag === 'OL' ? `${idx++}. ` : '• ';
+            const prefix = tag === 'OL' ? `${idx++}. ` : (isDash ? '- ' : '• ');
             const jcXml = getAlignXml(li);
             bodyXml += `<w:p><w:pPr><w:ind w:left="720"/>${jcXml}</w:pPr><w:r><w:rPr><w:rFonts w:ascii="${currentFont}" w:hAnsi="${currentFont}" w:cs="${currentFont}"/></w:rPr><w:t xml:space="preserve">${prefix}</w:t></w:r>${serializeRuns(li, {}, mediaList)}</w:p>`;
           });
