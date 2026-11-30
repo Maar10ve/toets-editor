@@ -132,6 +132,10 @@
   const STORAGE_KEY_LANG = 'schoolyear_editor_lang_v1';
   let currentLang = 'nl';
 
+  try {
+    document.execCommand('defaultParagraphSeparator', false, 'p');
+  } catch (e) {}
+
   const i18n = {
     nl: {
       title: 'Toets Tekstverwerker',
@@ -440,7 +444,7 @@
     saveState();
   }
 
-  // --- Bestaand .DOCX bestand uitpakken en inlezen (inclusief kleuren, highlights en afbeeldingen) ---
+  // --- Bestaand .DOCX bestand uitpakken en inlezen (inclusief lijsten, kleuren, highlights en afbeeldingen) ---
   async function extractAllZipEntries(arrayBuffer) {
     const dv = new DataView(arrayBuffer);
     const bytes = new Uint8Array(arrayBuffer);
@@ -493,6 +497,32 @@
       bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
     }
     return btoa(bin);
+  }
+
+  function getNumberingFormats(entries) {
+    const numIdToFormat = {};
+    if (!entries['word/numbering.xml']) return numIdToFormat;
+    const dec = new TextDecoder();
+    const numXml = new DOMParser().parseFromString(dec.decode(entries['word/numbering.xml']), 'application/xml');
+
+    const abstractFormats = {};
+    Array.from(numXml.getElementsByTagNameNS('*', 'abstractNum')).forEach(abs => {
+      const absId = abs.getAttribute('w:abstractNumId') || abs.getAttribute('abstractNumId');
+      const lvl0 = Array.from(abs.getElementsByTagNameNS('*', 'lvl')).find(l => (l.getAttribute('w:ilvl') || l.getAttribute('ilvl')) === '0');
+      const numFmt = lvl0 ? lvl0.getElementsByTagNameNS('*', 'numFmt')[0] : null;
+      const val = numFmt ? (numFmt.getAttribute('w:val') || numFmt.getAttribute('val') || 'bullet') : 'bullet';
+      abstractFormats[absId] = (val === 'bullet') ? 'ul' : 'ol';
+    });
+
+    Array.from(numXml.getElementsByTagNameNS('*', 'num')).forEach(num => {
+      const numId = num.getAttribute('w:numId') || num.getAttribute('numId');
+      const absRef = num.getElementsByTagNameNS('*', 'abstractNumId')[0];
+      const absId = absRef ? (absRef.getAttribute('w:val') || absRef.getAttribute('val')) : null;
+      if (numId && absId && abstractFormats[absId]) {
+        numIdToFormat[numId] = abstractFormats[absId];
+      }
+    });
+    return numIdToFormat;
   }
 
   const WORD_HIGHLIGHT_TO_CSS = {
@@ -590,6 +620,7 @@
     const dec = new TextDecoder();
     if (!entries['word/document.xml']) throw new Error('word/document.xml ontbreekt');
     const docXmlStr = dec.decode(entries['word/document.xml']);
+    const numFormats = getNumberingFormats(entries);
 
     const mediaMap = {};
     if (entries['word/_rels/document.xml.rels']) {
@@ -612,18 +643,51 @@
     if (!body) return '<p><br></p>';
 
     let resultHtml = '';
+    let openListTag = null;
+
+    const closeListIfOpen = () => {
+      if (openListTag) {
+        resultHtml += `</${openListTag}>`;
+        openListTag = null;
+      }
+    };
+
     Array.from(body.childNodes).forEach(node => {
       if (node.localName === 'p') {
         const pPr = Array.from(node.childNodes).find(n => n.localName === 'pPr');
         let isHeading = false;
+        let listTag = null;
+
         if (pPr) {
           const pStyle = Array.from(pPr.childNodes).find(n => n.localName === 'pStyle');
           const val = pStyle ? (pStyle.getAttribute('w:val') || pStyle.getAttribute('val') || '') : '';
           if (/^(Heading|Kop|Title|Titel)/i.test(val)) isHeading = true;
+
+          const numPr = Array.from(pPr.childNodes).find(n => n.localName === 'numPr');
+          if (numPr) {
+            const numIdNode = Array.from(numPr.childNodes).find(n => n.localName === 'numId');
+            const numId = numIdNode ? (numIdNode.getAttribute('w:val') || numIdNode.getAttribute('val')) : null;
+            if (numId && numId !== '0') {
+              listTag = numFormats[numId] || 'ul';
+            }
+          }
         }
+
         const inner = parseDocxRuns(node, mediaMap) || '<br>';
-        resultHtml += isHeading ? `<h2>${inner}</h2>` : `<p>${inner}</p>`;
+
+        if (listTag) {
+          if (openListTag !== listTag) {
+            closeListIfOpen();
+            openListTag = listTag;
+            resultHtml += `<${openListTag}>`;
+          }
+          resultHtml += `<li>${inner}</li>`;
+        } else {
+          closeListIfOpen();
+          resultHtml += isHeading ? `<h2>${inner}</h2>` : `<p>${inner}</p>`;
+        }
       } else if (node.localName === 'tbl') {
+        closeListIfOpen();
         resultHtml += '<table><tbody>';
         Array.from(node.childNodes).forEach(tr => {
           if (tr.localName === 'tr') {
@@ -641,6 +705,8 @@
         resultHtml += '</tbody></table>';
       }
     });
+
+    closeListIfOpen();
     return resultHtml || '<p><br></p>';
   }
 
@@ -916,21 +982,21 @@
 
     const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
       <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-        <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-        <Default Extension="xml" ContentType="application/xml"/>
-        <Default Extension="png" ContentType="image/png"/>
-        <Default Extension="jpg" ContentType="image/jpeg"/>
-        <Default Extension="gif" ContentType="image/gif"/>
-        <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+        <Default ContentType="application/vnd.openxmlformats-package.relationships+xml" Extension="rels"/>
+        <Default ContentType="application/xml" Extension="xml"/>
+        <Default ContentType="image/png" Extension="png"/>
+        <Default ContentType="image/jpeg" Extension="jpg"/>
+        <Default ContentType="image/gif" Extension="gif"/>
+        <Override ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml" PartName="/word/document.xml"/>
       </Types>`;
 
     const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
       <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-        <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+        <Relationship Id="rId1" Target="word/document.xml" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"/>
       </Relationships>`;
 
     const docRelsItems = mediaList.map(m =>
-      `<Relationship Id="${m.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${m.fileName}"/>`
+      `<Relationship Id="${m.rId}" Target="${m.fileName}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"/>`
     ).join('');
 
     const docRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
