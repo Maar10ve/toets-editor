@@ -10,7 +10,7 @@
       position: sticky;
       top: 10px;
       z-index: 100;
-      max-width: 1240px;
+      max-width: 1320px;
       margin: 0 auto 10px auto;
       background: #fff;
       padding: 8px 12px;
@@ -22,11 +22,11 @@
       align-items: center;
       overflow-x: auto;
     }
-    button {
-      padding: 5px 9px; border: 1px solid #ccc; background: #fafafa; border-radius: 4px;
+    button, select.font-select {
+      padding: 5px 8px; border: 1px solid #ccc; background: #fafafa; border-radius: 4px;
       cursor: pointer; font-size: 13px; white-space: nowrap;
     }
-    button:hover:not(:disabled) { background: #e9ecef; }
+    button:hover:not(:disabled), select.font-select:hover { background: #e9ecef; }
     button:disabled { opacity: 0.45; cursor: default; }
     button.clear { background: #fff5f5; border-color: #f5c2c7; color: #b02a37; }
     button.clear:hover { background: #ffe3e6; }
@@ -71,6 +71,7 @@
       border-radius: 2px;
       box-shadow: 0 2px 8px rgba(0,0,0,0.12);
       outline: none;
+      font-family: Arial, sans-serif;
       font-size: 11pt;
       line-height: 1.5;
     }
@@ -84,11 +85,18 @@
 <div class="toolbar">
   <button id="btnUndo" onclick="undoAction()" title="Ongedaan maken (Ctrl+Z)" disabled>↩</button>
   <button id="btnRedo" onclick="redoAction()" title="Opnieuw uitvoeren (Ctrl+Y)" disabled>↪</button>
+  <select id="fontSelect" class="font-select" onchange="changeFont(this.value)" title="Lettertype">
+    <option value="Arial">Arial</option>
+    <option value="Calibri">Calibri</option>
+  </select>
   <button id="btnHeading" onclick="cmd('formatBlock', 'H2')"><b>Kop</b></button>
   <button id="btnNormal" onclick="cmd('formatBlock', 'P')">Normaal</button>
   <button id="btnBold" onclick="cmd('bold')"><b>B</b></button>
   <button id="btnItalic" onclick="cmd('italic')"><i>I</i></button>
   <button id="btnUnderline" onclick="cmd('underline')"><u>U</u></button>
+  <button id="btnAlignLeft" onclick="cmd('justifyLeft')" title="Links uitlijnen">⇤</button>
+  <button id="btnAlignCenter" onclick="cmd('justifyCenter')" title="Centreren">↔</button>
+  <button id="btnAlignRight" onclick="cmd('justifyRight')" title="Rechts uitlijnen">⇥</button>
   <button id="btnBullet" onclick="cmd('insertUnorderedList')">• Lijst</button>
   <button id="btnNumber" onclick="cmd('insertOrderedList')">1. Lijst</button>
   <button id="btnTable" onclick="insertTable()">+ Tabel</button>
@@ -137,9 +145,10 @@
   const editor = document.getElementById('editor');
   const STORAGE_KEY_CONTENT = 'schoolyear_editor_content_v1';
   const STORAGE_KEY_LANG = 'schoolyear_editor_lang_v1';
+  const STORAGE_KEY_FONT = 'schoolyear_editor_font_v1';
   let currentLang = 'nl';
+  let currentFont = 'Arial';
 
-  // --- Undo / Redo geschiedenis ---
   const MAX_HISTORY = 50;
   let historyStack = [];
   let historyIndex = -1;
@@ -154,6 +163,10 @@
       title: 'Toets Tekstverwerker',
       undoTitle: 'Ongedaan maken (Ctrl+Z)',
       redoTitle: 'Opnieuw uitvoeren (Ctrl+Y)',
+      fontTitle: 'Lettertype',
+      alignLeftTitle: 'Links uitlijnen',
+      alignCenterTitle: 'Centreren',
+      alignRightTitle: 'Rechts uitlijnen',
       heading: '<b>Kop</b>',
       normal: 'Normaal',
       bullet: '• Lijst',
@@ -187,6 +200,10 @@
       title: 'Exam Word Processor',
       undoTitle: 'Undo (Ctrl+Z)',
       redoTitle: 'Redo (Ctrl+Y)',
+      fontTitle: 'Font family',
+      alignLeftTitle: 'Align left',
+      alignCenterTitle: 'Align center',
+      alignRightTitle: 'Align right',
       heading: '<b>Heading</b>',
       normal: 'Normal',
       bullet: '• List',
@@ -217,6 +234,37 @@
       fileName: 'exam_answer.docx'
     }
   };
+
+  function getCssFontStack(fontName) {
+    if (fontName === 'Calibri') {
+      return "'Calibri', 'Carlito', 'Liberation Sans', sans-serif";
+    }
+    return 'Arial, sans-serif';
+  }
+
+  function applyDocumentFont(fontName, savePref = true) {
+    currentFont = (fontName === 'Calibri') ? 'Calibri' : 'Arial';
+    document.getElementById('fontSelect').value = currentFont;
+    editor.style.fontFamily = getCssFontStack(currentFont);
+    if (savePref) {
+      try { localStorage.setItem(STORAGE_KEY_FONT, currentFont); } catch (e) {}
+    }
+  }
+
+  function changeFont(fontName) {
+    const sel = window.getSelection();
+    const hasSelection = sel && sel.rangeCount > 0 && !sel.isCollapsed && editor.contains(sel.anchorNode);
+
+    recordHistory(false);
+    if (hasSelection) {
+      document.execCommand('fontName', false, fontName);
+      editor.focus();
+    } else {
+      applyDocumentFont(fontName, true);
+      editor.focus();
+    }
+    saveState(true);
+  }
 
   function stripTags(html) {
     const tmp = document.createElement('div');
@@ -308,6 +356,10 @@
     document.title = t.title;
     document.getElementById('btnUndo').title = t.undoTitle;
     document.getElementById('btnRedo').title = t.redoTitle;
+    document.getElementById('fontSelect').title = t.fontTitle;
+    document.getElementById('btnAlignLeft').title = t.alignLeftTitle;
+    document.getElementById('btnAlignCenter').title = t.alignCenterTitle;
+    document.getElementById('btnAlignRight').title = t.alignRightTitle;
     document.getElementById('btnHeading').innerHTML = t.heading;
     document.getElementById('btnNormal').textContent = t.normal;
     document.getElementById('btnBullet').textContent = t.bullet;
@@ -342,6 +394,10 @@
       if (savedLang === 'en' || savedLang === 'nl') {
         applyLanguageUI(savedLang);
       }
+      const savedFont = localStorage.getItem(STORAGE_KEY_FONT);
+      if (savedFont === 'Calibri' || savedFont === 'Arial') {
+        applyDocumentFont(savedFont, false);
+      }
       const savedContent = localStorage.getItem(STORAGE_KEY_CONTENT);
       if (savedContent && savedContent.trim() !== '') {
         editor.innerHTML = savedContent;
@@ -357,7 +413,6 @@
     typingTimer = setTimeout(() => recordHistory(false), 400);
   });
 
-  // Sneltoetsen Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z koppelen aan eigen undo-stack
   editor.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const key = e.key.toLowerCase();
@@ -371,7 +426,6 @@
     }
   });
 
-  // Schoon plakken: voorkom opmaakrommel uit Remindo en verklein geplakte screenshots
   function compressAndInsertImage(file) {
     const reader = new FileReader();
     reader.onload = () => {
@@ -603,7 +657,7 @@
     saveState(true);
   }
 
-  // --- Bestaand .DOCX bestand uitpakken en inlezen (inclusief lijsten, kleuren, highlights en afbeeldingen) ---
+  // --- Bestaand .DOCX bestand uitpakken en inlezen (inclusief lijsten, uitlijning, lettertype, kleuren, highlights en afbeeldingen) ---
   async function extractAllZipEntries(arrayBuffer) {
     const dv = new DataView(arrayBuffer);
     const bytes = new Uint8Array(arrayBuffer);
@@ -708,7 +762,7 @@
       if (child.localName === 'r') {
         const rPr = Array.from(child.childNodes).find(n => n.localName === 'rPr');
         let isB = false, isI = false, isU = false;
-        let textColor = '', bgColor = '';
+        let textColor = '', bgColor = '', fontFamily = '';
 
         if (rPr) {
           Array.from(rPr.childNodes).forEach(prop => {
@@ -716,6 +770,11 @@
             if (prop.localName === 'i' && prop.getAttribute('w:val') !== '0' && prop.getAttribute('w:val') !== 'false') isI = true;
             if (prop.localName === 'u' && prop.getAttribute('w:val') !== 'none') isU = true;
 
+            if (prop.localName === 'rFonts') {
+              const f = prop.getAttribute('w:ascii') || prop.getAttribute('w:hAnsi') || prop.getAttribute('ascii') || '';
+              if (/calibri/i.test(f)) fontFamily = getCssFontStack('Calibri');
+              else if (/arial/i.test(f)) fontFamily = getCssFontStack('Arial');
+            }
             if (prop.localName === 'color') {
               const val = (prop.getAttribute('w:val') || prop.getAttribute('val') || '').replace('#', '');
               if (val && val.toLowerCase() !== 'auto' && /^[0-9a-f]{6}$/i.test(val)) {
@@ -764,6 +823,7 @@
             const styles = [];
             if (textColor) styles.push(`color:${textColor}`);
             if (bgColor) styles.push(`background-color:${bgColor}`);
+            if (fontFamily) styles.push(`font-family:${fontFamily}`);
             if (styles.length) runHtml = `<span style="${styles.join(';')}">${runHtml}</span>`;
           }
           html += runHtml;
@@ -780,6 +840,16 @@
     if (!entries['word/document.xml']) throw new Error('word/document.xml ontbreekt');
     const docXmlStr = dec.decode(entries['word/document.xml']);
     const numFormats = getNumberingFormats(entries);
+
+    // Detecteer standaarddocumentlettertype uit word/styles.xml indien aanwezig
+    if (entries['word/styles.xml']) {
+      const stylesStr = dec.decode(entries['word/styles.xml']);
+      if (/w:ascii="Calibri"/i.test(stylesStr)) {
+        applyDocumentFont('Calibri', true);
+      } else if (/w:ascii="Arial"/i.test(stylesStr)) {
+        applyDocumentFont('Arial', true);
+      }
+    }
 
     const mediaMap = {};
     if (entries['word/_rels/document.xml.rels']) {
@@ -816,11 +886,18 @@
         const pPr = Array.from(node.childNodes).find(n => n.localName === 'pPr');
         let isHeading = false;
         let listTag = null;
+        let align = '';
 
         if (pPr) {
           const pStyle = Array.from(pPr.childNodes).find(n => n.localName === 'pStyle');
           const val = pStyle ? (pStyle.getAttribute('w:val') || pStyle.getAttribute('val') || '') : '';
           if (/^(Heading|Kop|Title|Titel)/i.test(val)) isHeading = true;
+
+          const jc = Array.from(pPr.childNodes).find(n => n.localName === 'jc');
+          const jcVal = jc ? (jc.getAttribute('w:val') || jc.getAttribute('val') || '').toLowerCase() : '';
+          if (jcVal === 'center') align = 'center';
+          else if (jcVal === 'right') align = 'right';
+          else if (jcVal === 'both' || jcVal === 'justify') align = 'justify';
 
           const numPr = Array.from(pPr.childNodes).find(n => n.localName === 'numPr');
           if (numPr) {
@@ -833,6 +910,7 @@
         }
 
         const inner = parseDocxRuns(node, mediaMap) || '<br>';
+        const alignAttr = align ? ` style="text-align:${align}"` : '';
 
         if (listTag) {
           if (openListTag !== listTag) {
@@ -840,10 +918,10 @@
             openListTag = listTag;
             resultHtml += `<${openListTag}>`;
           }
-          resultHtml += `<li>${inner}</li>`;
+          resultHtml += `<li${alignAttr}>${inner}</li>`;
         } else {
           closeListIfOpen();
-          resultHtml += isHeading ? `<h2>${inner}</h2>` : `<p>${inner}</p>`;
+          resultHtml += isHeading ? `<h2${alignAttr}>${inner}</h2>` : `<p${alignAttr}>${inner}</p>`;
         }
       } else if (node.localName === 'tbl') {
         closeListIfOpen();
@@ -954,14 +1032,15 @@
       if (child.nodeType === 3) {
         const text = child.nodeValue;
         if (text) {
-          let rPr = '';
+          const activeFont = style.font || currentFont;
+          let rPr = `<w:rFonts w:ascii="${activeFont}" w:hAnsi="${activeFont}" w:cs="${activeFont}"/>`;
           if (style.b) rPr += '<w:b/>';
           if (style.i) rPr += '<w:i/>';
           if (style.u) rPr += '<w:u w:val="single"/>';
           if (style.h) rPr += '<w:b/><w:sz w:val="32"/>';
           if (style.color) rPr += `<w:color w:val="${style.color}"/>`;
           if (style.bg) rPr += `<w:highlight w:val="${hexToWordHighlight(style.bg)}"/>`;
-          xml += `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<w:t xml:space="preserve">${escXml(text)}</w:t></w:r>`;
+          xml += `<w:r><w:rPr>${rPr}</w:rPr><w:t xml:space="preserve">${escXml(text)}</w:t></w:r>`;
         }
       } else if (child.nodeType === 1) {
         const tag = child.tagName;
@@ -984,7 +1063,15 @@
           if (tag === 'I' || tag === 'EM') nextStyle.i = true;
           if (tag === 'U') nextStyle.u = true;
           if (tag === 'MARK') nextStyle.bg = 'FFFF00';
+          if (tag === 'FONT' && child.getAttribute('face')) {
+            if (/calibri/i.test(child.getAttribute('face'))) nextStyle.font = 'Calibri';
+            else if (/arial/i.test(child.getAttribute('face'))) nextStyle.font = 'Arial';
+          }
           if (child.style) {
+            if (child.style.fontFamily) {
+              if (/calibri/i.test(child.style.fontFamily)) nextStyle.font = 'Calibri';
+              else if (/arial/i.test(child.style.fontFamily)) nextStyle.font = 'Arial';
+            }
             const cHex = cssColorToHex(child.style.color);
             if (cHex) nextStyle.color = cHex;
             const bgHex = cssColorToHex(child.style.backgroundColor);
@@ -995,6 +1082,15 @@
       }
     });
     return xml;
+  }
+
+  function getAlignXml(el) {
+    if (!el || el.nodeType !== 1) return '';
+    const raw = (el.style && el.style.textAlign ? el.style.textAlign : el.getAttribute('align') || '').toLowerCase();
+    if (raw === 'center') return '<w:jc w:val="center"/>';
+    if (raw === 'right') return '<w:jc w:val="right"/>';
+    if (raw === 'justify') return '<w:jc w:val="both"/>';
+    return '';
   }
 
   function htmlToDocumentXml(root, mediaList) {
@@ -1021,12 +1117,14 @@
             bodyXml += `<w:p>${buildDrawingXml(rId, idx, w, h)}</w:p>`;
           }
         } else if (tag === 'H1' || tag === 'H2' || tag === 'H3') {
-          bodyXml += `<w:p><w:pPr><w:spacing w:before="240" w:after="120"/></w:pPr>${serializeRuns(node, { h: true }, mediaList)}</w:p>`;
+          const jcXml = getAlignXml(node);
+          bodyXml += `<w:p><w:pPr><w:spacing w:before="240" w:after="120"/>${jcXml}</w:pPr>${serializeRuns(node, { h: true }, mediaList)}</w:p>`;
         } else if (tag === 'UL' || tag === 'OL') {
           let idx = 1;
           node.querySelectorAll(':scope > li').forEach(li => {
             const prefix = tag === 'OL' ? `${idx++}. ` : '• ';
-            bodyXml += `<w:p><w:pPr><w:ind w:left="720"/></w:pPr><w:r><w:t xml:space="preserve">${prefix}</w:t></w:r>${serializeRuns(li, {}, mediaList)}</w:p>`;
+            const jcXml = getAlignXml(li);
+            bodyXml += `<w:p><w:pPr><w:ind w:left="720"/>${jcXml}</w:pPr><w:r><w:rPr><w:rFonts w:ascii="${currentFont}" w:hAnsi="${currentFont}" w:cs="${currentFont}"/></w:rPr><w:t xml:space="preserve">${prefix}</w:t></w:r>${serializeRuns(li, {}, mediaList)}</w:p>`;
           });
         } else if (tag === 'TABLE') {
           bodyXml += `<w:tbl><w:tblPr><w:tblW w:w="9072" w:type="dxa"/><w:tblBorders>
@@ -1040,14 +1138,16 @@
           node.querySelectorAll('tr').forEach(tr => {
             bodyXml += '<w:tr>';
             tr.querySelectorAll('td, th').forEach(td => {
+              const jcXml = getAlignXml(td);
               const runs = serializeRuns(td, {}, mediaList);
-              bodyXml += `<w:tc><w:p>${runs || ''}</w:p></w:tc>`;
+              bodyXml += `<w:tc><w:p>${jcXml ? `<w:pPr>${jcXml}</w:pPr>` : ''}${runs || ''}</w:p></w:tc>`;
             });
             bodyXml += '</w:tr>';
           });
           bodyXml += '</w:tbl><w:p/>';
         } else if (tag === 'P' || tag === 'DIV') {
-          bodyXml += `<w:p>${serializeRuns(node, {}, mediaList)}</w:p>`;
+          const jcXml = getAlignXml(node);
+          bodyXml += `<w:p>${jcXml ? `<w:pPr>${jcXml}</w:pPr>` : ''}${serializeRuns(node, {}, mediaList)}</w:p>`;
         } else {
           walk(node);
         }
