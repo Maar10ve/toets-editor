@@ -121,6 +121,7 @@
       placeholder: 'Open een nieuwe tab en ga naar <b>hvhl.remindotoets.nl</b> om je toets te starten.',
       promptRows: 'Aantal rijen:',
       promptCols: 'Aantal kolommen:',
+      promptFileName: 'Bestandsnaam om op te slaan:',
       alertTable: 'Klik eerst in een cel van de tabel.',
       confirmClear: 'Weet je zeker dat je het hele document wilt wissen? Dit kan niet ongedaan worden gemaakt.',
       confirmOverwrite: 'Er staat al tekst in het document. Wilt u deze vervangen door het gekozen bestand?',
@@ -149,6 +150,7 @@
       placeholder: 'Open a new tab and go to <b>hvhl.remindotoets.nl</b> to start your exam.',
       promptRows: 'Number of rows:',
       promptCols: 'Number of columns:',
+      promptFileName: 'File name to save:',
       alertTable: 'Please click inside a table cell first.',
       confirmClear: 'Are you sure you want to clear the entire document? This cannot be undone.',
       confirmOverwrite: 'The document already contains text. Do you want to replace it with the selected file?',
@@ -229,7 +231,6 @@
 
   editor.addEventListener('input', saveState);
 
-  // Voorkom dat klikken op werkbalkknoppen de cursorfocus uit de tekst of tabelcel steelt
   document.querySelectorAll('.toolbar button').forEach(btn => {
     btn.addEventListener('mousedown', e => e.preventDefault());
   });
@@ -291,7 +292,6 @@
     if (!sel.rangeCount) return null;
     let node = sel.anchorNode;
 
-    // Als Chromium op een <tr> of <table> staat (bijv. in een lege eerste cel), pak het exacte kind-element
     if (node && node.nodeType === 1 && (node.nodeName === 'TR' || node.nodeName === 'TBODY' || node.nodeName === 'TABLE')) {
       const child = node.childNodes[sel.anchorOffset] || node.childNodes[Math.max(0, sel.anchorOffset - 1)];
       if (child) node = child;
@@ -703,7 +703,7 @@
     return (~c) >>> 0;
   }
 
-  function makeZip(files) {
+  function makeZipBytes(files) {
     const enc = new TextEncoder();
     const parts = [], central = [];
     let offset = 0;
@@ -745,12 +745,26 @@
     edv.setUint16(10, files.length, true);
     edv.setUint32(12, cSize, true);
     edv.setUint32(16, offset, true);
-    return new Blob([...parts, ...central, eocd], {
-      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-    });
+
+    const totalLen = parts.reduce((s, a) => s + a.length, 0) + cSize + eocd.length;
+    const out = new Uint8Array(totalLen);
+    let pos = 0;
+    for (const p of parts) { out.set(p, pos); pos += p.length; }
+    for (const c of central) { out.set(c, pos); pos += c.length; }
+    out.set(eocd, pos);
+    return out;
   }
 
   function exportDocx() {
+    const t = i18n[currentLang];
+    const inputName = prompt(t.promptFileName, t.fileName);
+    if (inputName === null) return;
+
+    let cleanName = inputName.trim() || t.fileName;
+    if (!cleanName.toLowerCase().endsWith('.docx')) {
+      cleanName += '.docx';
+    }
+
     saveState();
     const mediaList = [];
     const docXml = htmlToDocumentXml(editor, mediaList);
@@ -790,16 +804,20 @@
       zipEntries.push([`word/${m.fileName}`, m.bytes]);
     }
 
-    const blob = makeZip(zipEntries);
-    const url = URL.createObjectURL(blob);
+    const zipBytes = makeZipBytes(zipEntries);
+    const base64 = bytesToBase64(zipBytes);
+    const dataUrl = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${base64}`;
+
     const a = document.createElement('a');
-    a.href = url;
-    a.download = i18n[currentLang].fileName;
+    a.href = dataUrl;
+    a.download = cleanName;
+    a.style.display = 'none';
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    document.body.removeChild(a);
 
     const timeStr = new Date().toTimeString().slice(0, 5);
-    document.getElementById('statusBar').textContent = `${i18n[currentLang].statusDownloaded}${timeStr}`;
+    document.getElementById('statusBar').textContent = `${t.statusDownloaded}${timeStr} (${cleanName})`;
   }
 </script>
 
