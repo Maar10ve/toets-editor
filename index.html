@@ -10,7 +10,7 @@
       position: sticky;
       top: 10px;
       z-index: 100;
-      max-width: 1140px;
+      max-width: 1180px;
       margin: 0 auto 10px auto;
       background: #fff;
       padding: 8px 12px;
@@ -34,6 +34,19 @@
     button.export:hover { background: #0842a0; }
     button.lang { background: #eef3fc; border-color: #b6d0fb; color: #0b57d0; font-weight: bold; }
     button.lang:hover { background: #dce8fc; }
+    .char-dropdown { position: relative; display: inline-block; }
+    .char-menu {
+      display: none; position: fixed; z-index: 200; background: #fff;
+      border: 1px solid #ccc; border-radius: 6px; padding: 6px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.18);
+      grid-template-columns: repeat(7, 32px); gap: 4px;
+    }
+    .char-menu.show { display: grid; }
+    .char-menu button {
+      padding: 6px 0; text-align: center; font-size: 15px; font-weight: bold;
+      background: #f8f9fa; border: 1px solid #ddd; border-radius: 4px;
+    }
+    .char-menu button:hover { background: #e2e8f0; border-color: #94a3b8; }
     .status-bar {
       width: 210mm; max-width: 100%; margin: 0 auto 6px auto; font-size: 12px; color: #5f6368;
       text-align: right; box-sizing: border-box;
@@ -79,6 +92,27 @@
   <button id="btnDelRow" onclick="deleteRow()">- Rij</button>
   <button id="btnCol" onclick="addCol()">+ Kolom</button>
   <button id="btnDelCol" onclick="deleteCol()">- Kolom</button>
+  <div class="char-dropdown">
+    <button id="btnSpecialChars" onclick="toggleCharMenu(event)">á / ñ ▾</button>
+    <div id="charMenu" class="char-menu">
+      <button onclick="insertChar('á')">á</button>
+      <button onclick="insertChar('é')">é</button>
+      <button onclick="insertChar('í')">í</button>
+      <button onclick="insertChar('ó')">ó</button>
+      <button onclick="insertChar('ú')">ú</button>
+      <button onclick="insertChar('ñ')">ñ</button>
+      <button onclick="insertChar('ü')">ü</button>
+      <button onclick="insertChar('Á')">Á</button>
+      <button onclick="insertChar('É')">É</button>
+      <button onclick="insertChar('Í')">Í</button>
+      <button onclick="insertChar('Ó')">Ó</button>
+      <button onclick="insertChar('Ú')">Ú</button>
+      <button onclick="insertChar('Ñ')">Ñ</button>
+      <button onclick="insertChar('Ü')">Ü</button>
+      <button onclick="insertChar('¿')">¿</button>
+      <button onclick="insertChar('¡')">¡</button>
+    </div>
+  </div>
   <button id="btnClear" class="clear" onclick="clearEditor()">Wissen</button>
   <input type="file" id="fileInput" accept=".pdf,.docx" style="display:none">
   <button id="btnOpen" class="open" onclick="triggerOpenFile()">Openen</button>
@@ -233,6 +267,34 @@
 
   document.querySelectorAll('.toolbar button').forEach(btn => {
     btn.addEventListener('mousedown', e => e.preventDefault());
+  });
+
+  function toggleCharMenu(e) {
+    e.stopPropagation();
+    const menu = document.getElementById('charMenu');
+    const btn = document.getElementById('btnSpecialChars');
+    if (menu.classList.contains('show')) {
+      menu.classList.remove('show');
+    } else {
+      const rect = btn.getBoundingClientRect();
+      menu.style.top = (rect.bottom + 4) + 'px';
+      menu.style.left = rect.left + 'px';
+      menu.classList.add('show');
+    }
+  }
+
+  function insertChar(char) {
+    editor.focus();
+    document.execCommand('insertText', false, char);
+    document.getElementById('charMenu').classList.remove('show');
+    saveState();
+  }
+
+  document.addEventListener('click', (e) => {
+    const menu = document.getElementById('charMenu');
+    if (menu && !e.target.closest('.char-dropdown')) {
+      menu.classList.remove('show');
+    }
   });
 
   window.addEventListener('beforeunload', (e) => {
