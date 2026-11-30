@@ -378,7 +378,7 @@
     saveState();
   }
 
-  // --- Bestaand .DOCX bestand uitpakken en inlezen (inclusief afbeeldingen) ---
+  // --- Bestaand .DOCX bestand uitpakken en inlezen (inclusief kleuren, highlights en afbeeldingen) ---
   async function extractAllZipEntries(arrayBuffer) {
     const dv = new DataView(arrayBuffer);
     const bytes = new Uint8Array(arrayBuffer);
@@ -433,19 +433,59 @@
     return btoa(bin);
   }
 
+  const WORD_HIGHLIGHT_TO_CSS = {
+    yellow: '#ffff00',
+    green: '#00ff00',
+    cyan: '#00ffff',
+    magenta: '#ff00ff',
+    blue: '#0000ff',
+    red: '#ff0000',
+    darkblue: '#000080',
+    darkcyan: '#008080',
+    darkgreen: '#008000',
+    darkmagenta: '#800080',
+    darkred: '#800000',
+    darkyellow: '#808000',
+    darkgray: '#808080',
+    lightgray: '#c0c0c0',
+    black: '#000000'
+  };
+
   function parseDocxRuns(pNode, mediaMap) {
     let html = '';
     Array.from(pNode.childNodes).forEach(child => {
       if (child.localName === 'r') {
         const rPr = Array.from(child.childNodes).find(n => n.localName === 'rPr');
         let isB = false, isI = false, isU = false;
+        let textColor = '', bgColor = '';
+
         if (rPr) {
           Array.from(rPr.childNodes).forEach(prop => {
             if (prop.localName === 'b' && prop.getAttribute('w:val') !== '0' && prop.getAttribute('w:val') !== 'false') isB = true;
             if (prop.localName === 'i' && prop.getAttribute('w:val') !== '0' && prop.getAttribute('w:val') !== 'false') isI = true;
             if (prop.localName === 'u' && prop.getAttribute('w:val') !== 'none') isU = true;
+
+            if (prop.localName === 'color') {
+              const val = (prop.getAttribute('w:val') || prop.getAttribute('val') || '').replace('#', '');
+              if (val && val.toLowerCase() !== 'auto' && /^[0-9a-f]{6}$/i.test(val)) {
+                textColor = `#${val}`;
+              }
+            }
+            if (prop.localName === 'highlight') {
+              const val = (prop.getAttribute('w:val') || prop.getAttribute('val') || '').toLowerCase();
+              if (val && val !== 'none') {
+                bgColor = WORD_HIGHLIGHT_TO_CSS[val] || val;
+              }
+            }
+            if (prop.localName === 'shd' && !bgColor) {
+              const fill = (prop.getAttribute('w:fill') || prop.getAttribute('fill') || '').replace('#', '');
+              if (fill && fill.toLowerCase() !== 'auto' && /^[0-9a-f]{6}$/i.test(fill)) {
+                bgColor = `#${fill}`;
+              }
+            }
           });
         }
+
         let runHtml = '';
         Array.from(child.childNodes).forEach(sub => {
           if (sub.localName === 't') {
@@ -464,11 +504,16 @@
             }
           }
         });
+
         if (runHtml) {
           if (!runHtml.startsWith('<img')) {
             if (isU) runHtml = `<u>${runHtml}</u>`;
             if (isI) runHtml = `<i>${runHtml}</i>`;
             if (isB) runHtml = `<b>${runHtml}</b>`;
+            const styles = [];
+            if (textColor) styles.push(`color:${textColor}`);
+            if (bgColor) styles.push(`background-color:${bgColor}`);
+            if (styles.length) runHtml = `<span style="${styles.join(';')}">${runHtml}</span>`;
           }
           html += runHtml;
         }
@@ -586,6 +631,35 @@
     </wp:inline></w:drawing></w:r>`;
   }
 
+  function cssColorToHex(cssColor) {
+    if (!cssColor) return null;
+    const c = cssColor.trim().toLowerCase();
+    if (c.startsWith('#')) {
+      const hex = c.slice(1);
+      if (hex.length === 3) return hex.split('').map(x => x + x).join('').toUpperCase();
+      if (hex.length === 6) return hex.toUpperCase();
+    }
+    const rgb = c.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    if (rgb) {
+      return [rgb[1], rgb[2], rgb[3]]
+        .map(n => parseInt(n, 10).toString(16).padStart(2, '0'))
+        .join('')
+        .toUpperCase();
+    }
+    const named = { yellow: 'FFFF00', red: 'FF0000', blue: '0000FF', green: '008000', lime: '00FF00', cyan: '00FFFF', magenta: 'FF00FF', orange: 'FFA500', gray: '808080', grey: '808080' };
+    return named[c] || null;
+  }
+
+  function hexToWordHighlight(hex) {
+    const map = {
+      FFFF00: 'yellow', '00FF00': 'green', '00FFFF': 'cyan', FF00FF: 'magenta',
+      '0000FF': 'blue', FF0000: 'red', '000080': 'darkblue', '008080': 'darkcyan',
+      '008000': 'darkgreen', '800080': 'darkmagenta', '800000': 'darkred',
+      '808000': 'darkyellow', '808080': 'darkgray', C0C0C0: 'lightgray', '000000': 'black'
+    };
+    return map[hex] || 'yellow';
+  }
+
   function serializeRuns(node, style = {}, mediaList = []) {
     let xml = '';
     node.childNodes.forEach(child => {
@@ -597,6 +671,8 @@
           if (style.i) rPr += '<w:i/>';
           if (style.u) rPr += '<w:u w:val="single"/>';
           if (style.h) rPr += '<w:b/><w:sz w:val="32"/>';
+          if (style.color) rPr += `<w:color w:val="${style.color}"/>`;
+          if (style.bg) rPr += `<w:highlight w:val="${hexToWordHighlight(style.bg)}"/>`;
           xml += `<w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ''}<w:t xml:space="preserve">${escXml(text)}</w:t></w:r>`;
         }
       } else if (child.nodeType === 1) {
@@ -619,6 +695,13 @@
           if (tag === 'B' || tag === 'STRONG') nextStyle.b = true;
           if (tag === 'I' || tag === 'EM') nextStyle.i = true;
           if (tag === 'U') nextStyle.u = true;
+          if (tag === 'MARK') nextStyle.bg = 'FFFF00';
+          if (child.style) {
+            const cHex = cssColorToHex(child.style.color);
+            if (cHex) nextStyle.color = cHex;
+            const bgHex = cssColorToHex(child.style.backgroundColor);
+            if (bgHex && child.style.backgroundColor !== 'transparent') nextStyle.bg = bgHex;
+          }
           xml += serializeRuns(child, nextStyle, mediaList);
         }
       }
