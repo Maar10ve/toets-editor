@@ -1840,8 +1840,45 @@
           currentPathRects.push({ x1: minX, y1: minY, x2: maxX, y2: maxY });
         }
       } else if (fn === OPS.constructPath) {
-        const subOps = Array.isArray(args[0]) || ArrayBuffer.isView(args[0]) ? args[0] : [];
-        const coords = Array.isArray(args[1]) || ArrayBuffer.isView(args[1]) ? args[1] : [];
+        if (!Array.isArray(args) || args.length < 2) continue;
+
+        // pdf.js v4+ formaat: args = [opCode (number), [coords], minMax]
+        if (typeof args[0] === 'number') {
+          const singleOp = args[0];
+          const coords = args[1] || [];
+          if (singleOp === OPS.rectangle && coords.length >= 4) {
+            for (let c = 0; c + 3 < coords.length; c += 4) {
+              const [tx1, ty1] = transformPoint(coords[c], coords[c + 1], ctm);
+              const [tx2, ty2] = transformPoint(coords[c] + coords[c + 2], coords[c + 1] + coords[c + 3], ctm);
+              const minX = Math.min(tx1, tx2), maxX = Math.max(tx1, tx2);
+              const minY = Math.min(ty1, ty2), maxY = Math.max(ty1, ty2);
+              const h = maxY - minY;
+              if (h <= 2.5 && (maxX - minX) > 4) {
+                currentPathLines.push({ x1: minX, x2: maxX, y: (minY + maxY) / 2 });
+              } else if (h > 2.5 && h < 45) {
+                currentPathRects.push({ x1: minX, y1: minY, x2: maxX, y2: maxY });
+              }
+            }
+          } else if (singleOp === OPS.moveTo && coords.length >= 4) {
+            let lx = coords[0], ly = coords[1];
+            for (let c = 2; c + 1 < coords.length; c += 2) {
+              const [tx1, ty1] = transformPoint(lx, ly, ctm);
+              const [tx2, ty2] = transformPoint(coords[c], coords[c + 1], ctm);
+              if (Math.abs(ty1 - ty2) <= 2 && Math.abs(tx2 - tx1) > 4) {
+                currentPathLines.push({ x1: Math.min(tx1, tx2), x2: Math.max(tx1, tx2), y: (ty1 + ty2) / 2 });
+              }
+              lx = coords[c];
+              ly = coords[c + 1];
+            }
+          }
+          continue;
+        }
+
+        // pdf.js v3 formaat: args = [subOpsArray, coordsArray]
+        const subOps = args[0];
+        const coords = args[1];
+        if (!subOps || typeof subOps.length !== 'number' || !coords) continue;
+
         let idx = 0;
         let lastX = 0, lastY = 0;
         for (let s = 0; s < subOps.length; s++) {
