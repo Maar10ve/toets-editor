@@ -1827,12 +1827,25 @@
           y: Math.round(combined[5]),
           color: fillColor
         });
+      } else if (fn === OPS.rectangle) {
+        const [rx, ry, rw, rh] = args;
+        const [tx1, ty1] = transformPoint(rx, ry, ctm);
+        const [tx2, ty2] = transformPoint(rx + rw, ry + rh, ctm);
+        const minX = Math.min(tx1, tx2), maxX = Math.max(tx1, tx2);
+        const minY = Math.min(ty1, ty2), maxY = Math.max(ty1, ty2);
+        const h = maxY - minY;
+        if (h <= 2.5 && (maxX - minX) > 4) {
+          currentPathLines.push({ x1: minX, x2: maxX, y: (minY + maxY) / 2 });
+        } else if (h > 2.5 && h < 45) {
+          currentPathRects.push({ x1: minX, y1: minY, x2: maxX, y2: maxY });
+        }
       } else if (fn === OPS.constructPath) {
-        const subOps = args[0];
-        const coords = args[1];
+        const subOps = Array.isArray(args[0]) || ArrayBuffer.isView(args[0]) ? args[0] : [];
+        const coords = Array.isArray(args[1]) || ArrayBuffer.isView(args[1]) ? args[1] : [];
         let idx = 0;
         let lastX = 0, lastY = 0;
-        for (const subOp of subOps) {
+        for (let s = 0; s < subOps.length; s++) {
+          const subOp = subOps[s];
           if (subOp === OPS.moveTo) {
             lastX = coords[idx++];
             lastY = coords[idx++];
