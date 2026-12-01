@@ -80,6 +80,23 @@
     }
     .char-menu button:hover { background: #e2e8f0; border-color: #94a3b8; }
 
+    /* Opslaan-modal voor Schoolyear */
+    .modal-backdrop {
+      display: none; position: fixed; inset: 0; z-index: 300;
+      background: rgba(0,0,0,0.45); align-items: center; justify-content: center;
+    }
+    .modal-backdrop.show { display: flex; }
+    .modal-box {
+      background: #fff; padding: 18px 20px; border-radius: 8px;
+      box-shadow: 0 6px 24px rgba(0,0,0,0.25); width: 340px; max-width: 90%;
+    }
+    .modal-box h3 { margin: 0 0 10px 0; font-size: 15px; }
+    .modal-box input {
+      width: 100%; box-sizing: border-box; padding: 7px 9px; font-size: 14px;
+      border: 1px solid #bbb; border-radius: 4px; margin-bottom: 12px;
+    }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
     .status-bar {
       width: 210mm; max-width: 100%; margin: 0 auto 6px auto; font-size: 12px; color: #5f6368;
       display: flex; justify-content: space-between; align-items: center; gap: 12px; box-sizing: border-box;
@@ -231,6 +248,18 @@
   <button id="btnLang" class="lang" onclick="toggleLang()">EN</button>
 </div>
 
+<!-- Eigen opslaan-modal (omzeilt geblokkeerde window.prompt() en data-URL downloads in Schoolyear) -->
+<div id="saveModal" class="modal-backdrop">
+  <div class="modal-box">
+    <h3 id="saveModalTitle">Bestandsnaam om op te slaan:</h3>
+    <input type="text" id="saveFileNameInput" value="toetsuitwerking.docx">
+    <div class="modal-actions">
+      <button type="button" id="btnCancelSave" onclick="closeSaveModal()">Annuleren</button>
+      <a id="realDownloadLink" class="export" style="padding:5px 12px;border-radius:4px;text-decoration:none;font-size:13px;font-weight:bold;background:#0b57d0;color:#fff;" download="toetsuitwerking.docx" onclick="finishSaveModal()">Downloaden</a>
+    </div>
+  </div>
+</div>
+
 <div class="status-bar">
   <span id="wordCount" class="word-count">0 woorden</span>
   <span id="statusText">Let op: vergeet niet regelmatig op "Opslaan (.docx)" te klikken om je bestand op te slaan.</span>
@@ -249,6 +278,7 @@
   let currentLang = 'nl';
   let currentFont = 'Arial';
   let currentSizePt = 11;
+  let currentBlobUrl = null;
 
   const MAX_HISTORY = 50;
   let historyStack = [];
@@ -287,6 +317,8 @@
       clearBtn: 'Wissen',
       openBtn: 'Openen',
       exportBtn: 'Opslaan (.docx)',
+      cancelBtn: 'Annuleren',
+      downloadBtn: 'Downloaden',
       langBtn: 'EN',
       wordsSingular: 'woord',
       wordsPlural: 'woorden',
@@ -331,6 +363,8 @@
       clearBtn: 'Clear',
       openBtn: 'Open',
       exportBtn: 'Save (.docx)',
+      cancelBtn: 'Cancel',
+      downloadBtn: 'Download',
       langBtn: 'NL',
       wordsSingular: 'word',
       wordsPlural: 'words',
@@ -584,6 +618,7 @@
 
   function applyLanguageUI(lang) {
     const oldPlaceholder = i18n[currentLang].placeholder;
+    const oldDefaultFile = i18n[currentLang].fileName;
     currentLang = lang;
     const t = i18n[currentLang];
 
@@ -613,8 +648,15 @@
     document.getElementById('btnClear').textContent = t.clearBtn;
     document.getElementById('btnOpen').textContent = t.openBtn;
     document.getElementById('btnExport').textContent = t.exportBtn;
+    document.getElementById('btnCancelSave').textContent = t.cancelBtn;
+    document.getElementById('realDownloadLink').textContent = t.downloadBtn;
     document.getElementById('btnLang').textContent = t.langBtn;
     document.getElementById('statusText').textContent = t.statusReady;
+
+    const saveInput = document.getElementById('saveFileNameInput');
+    if (saveInput && (!saveInput.value.trim() || saveInput.value.trim() === oldDefaultFile)) {
+      saveInput.value = t.fileName;
+    }
 
     const currentText = editor.textContent.trim();
     if (currentText === '' || currentText === stripTags(oldPlaceholder)) {
@@ -1558,17 +1600,7 @@
     return out;
   }
 
-  function exportDocx() {
-    const t = i18n[currentLang];
-    const inputName = prompt(t.promptFileName, t.fileName);
-    if (inputName === null) return;
-
-    let cleanName = inputName.trim() || t.fileName;
-    if (!cleanName.toLowerCase().endsWith('.docx')) {
-      cleanName += '.docx';
-    }
-
-    saveState(true);
+  function buildDocxBlobUrl() {
     const mediaList = [];
     const docXml = htmlToDocumentXml(editor, mediaList);
 
@@ -1608,25 +1640,83 @@
     }
 
     const zipBytes = makeZipBytes(zipEntries);
-    const base64 = bytesToBase64(zipBytes);
-    const dataUrl = `data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,${base64}`;
+    if (currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
+    const blob = new Blob([zipBytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+    currentBlobUrl = URL.createObjectURL(blob);
+    return currentBlobUrl;
+  }
 
-    const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = cleanName;
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+  function exportDocx() {
+    saveState(true);
+    const t = i18n[currentLang];
+    const url = buildDocxBlobUrl();
+    const input = document.getElementById('saveFileNameInput');
+    const link = document.getElementById('realDownloadLink');
 
+    document.getElementById('saveModalTitle').textContent = t.promptFileName;
+    if (!input.value.trim()) input.value = t.fileName;
+    link.href = url;
+    link.download = input.value.trim();
+
+    input.oninput = () => {
+      let name = input.value.trim() || t.fileName;
+      if (!name.toLowerCase().endsWith('.docx')) name += '.docx';
+      link.download = name;
+    };
+
+    document.getElementById('saveModal').classList.add('show');
+    input.focus();
+    input.select();
+  }
+
+  function closeSaveModal() {
+    document.getElementById('saveModal').classList.remove('show');
+    editor.focus();
+  }
+
+  function finishSaveModal() {
+    const t = i18n[currentLang];
+    const link = document.getElementById('realDownloadLink');
     const timeStr = new Date().toTimeString().slice(0, 5);
-    document.getElementById('statusText').textContent = `${t.statusDownloaded}${timeStr} (${cleanName})`;
+    document.getElementById('statusText').textContent = `${t.statusDownloaded}${timeStr} (${link.download})`;
+    setTimeout(closeSaveModal, 150);
   }
 </script>
 
 <script type="module">
   import * as pdfjsLib from './pdf.mjs';
   pdfjsLib.GlobalWorkerOptions.workerSrc = './pdf.worker.mjs';
+
+  function rgbToHex(r, g, b) {
+    const toHex = v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+    return `#${toHex(r)}${toHex(g)}${toHex(b)}`.toUpperCase();
+  }
+
+  function cmykToHex(c, m, y, k) {
+    const r = 255 * (1 - c) * (1 - k);
+    const g = 255 * (1 - m) * (1 - k);
+    const b = 255 * (1 - y) * (1 - k);
+    return rgbToHex(r, g, b);
+  }
+
+  function parsePdfColorArgs(fn, args, OPS) {
+    if (fn === OPS.setFillRGBColor || fn === OPS.setStrokeRGBColor) {
+      let [r, g, b] = args;
+      if (r <= 1 && g <= 1 && b <= 1 && (r > 0 || g > 0 || b > 0)) {
+        r *= 255; g *= 255; b *= 255;
+      }
+      return rgbToHex(r, g, b);
+    }
+    if (fn === OPS.setFillGray || fn === OPS.setStrokeGray) {
+      let [gray] = args;
+      if (gray <= 1) gray *= 255;
+      return rgbToHex(gray, gray, gray);
+    }
+    if (fn === OPS.setFillCMYKColor || fn === OPS.setStrokeCMYKColor) {
+      return cmykToHex(args[0], args[1], args[2], args[3]);
+    }
+    return null;
+  }
 
   function pdfImageToDataUrl(imgObj) {
     if (!imgObj || !imgObj.width || !imgObj.height) return null;
@@ -1680,23 +1770,122 @@
     ];
   }
 
-  async function extractPageImages(page) {
+  function transformPoint(x, y, m) {
+    return [
+      x * m[0] + y * m[2] + m[4],
+      x * m[1] + y * m[3] + m[5]
+    ];
+  }
+
+  async function extractPageVisuals(page) {
     const opList = await page.getOperatorList();
     const OPS = pdfjsLib.OPS;
     let ctm = [1, 0, 0, 1, 0, 0];
-    const ctmStack = [];
+    let textMatrix = [1, 0, 0, 1, 0, 0];
+    let fillColor = '#000000';
+    let strokeColor = '#000000';
+    const stateStack = [];
+
     const foundImages = [];
+    const textColors = [];
+    const highlightRects = [];
+    const underlines = [];
+    let currentPathRects = [];
+    let currentPathLines = [];
 
     for (let i = 0; i < opList.fnArray.length; i++) {
       const fn = opList.fnArray[i];
       const args = opList.argsArray[i];
 
       if (fn === OPS.save) {
-        ctmStack.push([...ctm]);
+        stateStack.push({ ctm: [...ctm], fillColor, strokeColor });
       } else if (fn === OPS.restore) {
-        if (ctmStack.length) ctm = ctmStack.pop();
+        if (stateStack.length) {
+          const prev = stateStack.pop();
+          ctm = prev.ctm;
+          fillColor = prev.fillColor;
+          strokeColor = prev.strokeColor;
+        }
       } else if (fn === OPS.transform) {
         ctm = multiplyMatrix(args, ctm);
+      } else if (fn === OPS.setFillRGBColor || fn === OPS.setFillGray || fn === OPS.setFillCMYKColor) {
+        const hex = parsePdfColorArgs(fn, args, OPS);
+        if (hex) fillColor = hex;
+      } else if (fn === OPS.setStrokeRGBColor || fn === OPS.setStrokeGray || fn === OPS.setStrokeCMYKColor) {
+        const hex = parsePdfColorArgs(fn, args, OPS);
+        if (hex) strokeColor = hex;
+      } else if (fn === OPS.beginText) {
+        textMatrix = [1, 0, 0, 1, 0, 0];
+      } else if (fn === OPS.setTextMatrix) {
+        textMatrix = [...args];
+      } else if (fn === OPS.moveText) {
+        textMatrix = multiplyMatrix([1, 0, 0, 1, args[0], args[1]], textMatrix);
+      } else if (fn === OPS.showText || fn === OPS.showSpacedText) {
+        const combined = multiplyMatrix(textMatrix, ctm);
+        textColors.push({
+          x: Math.round(combined[4]),
+          y: Math.round(combined[5]),
+          color: fillColor
+        });
+      } else if (fn === OPS.constructPath) {
+        const subOps = args[0];
+        const coords = args[1];
+        let idx = 0;
+        let lastX = 0, lastY = 0;
+        for (const subOp of subOps) {
+          if (subOp === OPS.moveTo) {
+            lastX = coords[idx++];
+            lastY = coords[idx++];
+          } else if (subOp === OPS.lineTo) {
+            const nx = coords[idx++];
+            const ny = coords[idx++];
+            const [tx1, ty1] = transformPoint(lastX, lastY, ctm);
+            const [tx2, ty2] = transformPoint(nx, ny, ctm);
+            if (Math.abs(ty1 - ty2) <= 2 && Math.abs(tx2 - tx1) > 4) {
+              currentPathLines.push({
+                x1: Math.min(tx1, tx2),
+                x2: Math.max(tx1, tx2),
+                y: (ty1 + ty2) / 2
+              });
+            }
+            lastX = nx;
+            lastY = ny;
+          } else if (subOp === OPS.rectangle) {
+            const rx = coords[idx++], ry = coords[idx++], rw = coords[idx++], rh = coords[idx++];
+            const [tx1, ty1] = transformPoint(rx, ry, ctm);
+            const [tx2, ty2] = transformPoint(rx + rw, ry + rh, ctm);
+            const minX = Math.min(tx1, tx2), maxX = Math.max(tx1, tx2);
+            const minY = Math.min(ty1, ty2), maxY = Math.max(ty1, ty2);
+            const h = maxY - minY;
+            if (h <= 2.5 && (maxX - minX) > 4) {
+              currentPathLines.push({ x1: minX, x2: maxX, y: (minY + maxY) / 2 });
+            } else if (h > 2.5 && h < 45) {
+              currentPathRects.push({ x1: minX, y1: minY, x2: maxX, y2: maxY });
+            }
+          } else if (subOp === OPS.curveTo) {
+            idx += 6;
+          } else if (subOp === OPS.curveTo2 || subOp === OPS.curveTo3) {
+            idx += 4;
+          }
+        }
+      } else if (fn === OPS.fill || fn === OPS.eoFill || fn === OPS.fillStroke || fn === OPS.eoFillStroke) {
+        if (fillColor !== '#FFFFFF' && fillColor !== '#000000') {
+          for (const r of currentPathRects) {
+            highlightRects.push({ ...r, color: fillColor });
+          }
+        }
+        if (fn === OPS.fillStroke || fn === OPS.eoFillStroke) {
+          for (const l of currentPathLines) underlines.push(l);
+        }
+        currentPathRects = [];
+        currentPathLines = [];
+      } else if (fn === OPS.stroke || fn === OPS.closeStroke) {
+        for (const l of currentPathLines) underlines.push(l);
+        currentPathRects = [];
+        currentPathLines = [];
+      } else if (fn === OPS.endPath) {
+        currentPathRects = [];
+        currentPathLines = [];
       } else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject) {
         try {
           let imgObj = null;
@@ -1724,7 +1913,69 @@
         }
       }
     }
-    return foundImages;
+
+    return { foundImages, textColors, highlightRects, underlines };
+  }
+
+  function findClosestTextColor(x, y, textColors) {
+    let best = '#000000';
+    let bestDist = Infinity;
+    for (const tc of textColors) {
+      const dy = Math.abs(tc.y - y);
+      const dx = Math.abs(tc.x - x);
+      if (dy <= 5 && dx <= 40) {
+        const dist = dy * 4 + dx;
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = tc.color;
+        }
+      }
+    }
+    return best;
+  }
+
+  function findHighlightColor(x, y, width, height, highlightRects) {
+    const midX = x + (width || 10) / 2;
+    const midY = y + (height || 10) * 0.35;
+    for (const r of highlightRects) {
+      if (midX >= r.x1 - 2 && midX <= r.x2 + 2 && midY >= r.y1 - 2 && midY <= r.y2 + 2) {
+        return r.color;
+      }
+    }
+    return '';
+  }
+
+  function hasUnderlineAt(x, y, width, underlines) {
+    const xEnd = x + (width || 10);
+    for (const u of underlines) {
+      const dy = y - u.y;
+      if (dy >= -1 && dy <= 5) {
+        const overlap = Math.min(xEnd, u.x2) - Math.max(x, u.x1);
+        if (overlap > Math.min(12, (xEnd - x) * 0.5)) return true;
+      }
+    }
+    return false;
+  }
+
+  function formatStyledPdfItem(it, docBaseFont, docBaseSizePt) {
+    let chunk = escXml(it.str);
+    if (it.underline) chunk = `<u>${chunk}</u>`;
+    if (it.italic) chunk = `<i>${chunk}</i>`;
+    if (it.bold) chunk = `<b>${chunk}</b>`;
+
+    const styles = [];
+    if (it.color && it.color !== '#000000') styles.push(`color:${it.color}`);
+    if (it.bgColor) styles.push(`background-color:${it.bgColor}`);
+    if (it.font && it.font !== docBaseFont) {
+      styles.push(`font-family:${getCssFontStack(it.font)}`);
+    }
+    if (it.fontSize && Math.abs(it.fontSize - docBaseSizePt) >= 1) {
+      styles.push(`font-size:${it.fontSize}pt`);
+    }
+    if (styles.length) {
+      chunk = `<span style="${styles.join(';')}">${chunk}</span>`;
+    }
+    return chunk;
   }
 
   document.getElementById('fileInput').addEventListener('change', async (event) => {
@@ -1741,50 +1992,95 @@
 
       const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
       let htmlParts = [];
+      let detectedDocFont = 'Arial';
+      const allFontSizes = [];
+
+      const parsedPages = [];
 
       for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
         const page = await pdf.getPage(pageNum);
+        const pageWidth = page.view ? (page.view[2] - page.view[0]) : 595;
         const textContent = await page.getTextContent();
-        const pageImages = await extractPageImages(page);
+        const stylesMap = textContent.styles || {};
+        const visuals = await extractPageVisuals(page);
 
         const blocks = [];
         for (const item of textContent.items) {
           if (!item.str || !item.str.trim()) continue;
           const y = Math.round(item.transform[5]);
           const x = item.transform[4];
-          const fontSize = Math.round(Math.abs(item.transform[0]));
+          const fontSize = Math.round(Math.abs(item.transform[0])) || 11;
+          allFontSizes.push(fontSize);
+
+          const styleObj = stylesMap[item.fontName] || {};
+          const rawFont = `${item.fontName || ''} ${styleObj.fontFamily || ''}`;
+          const isBold = /bold|black|heavy|semibold|demibold/i.test(rawFont);
+          const isItalic = /italic|oblique/i.test(rawFont);
+          let font = 'Arial';
+          if (/calibri|carlito/i.test(rawFont)) {
+            font = 'Calibri';
+            detectedDocFont = 'Calibri';
+          }
+
+          const color = findClosestTextColor(x, y, visuals.textColors);
+          const bgColor = findHighlightColor(x, y, item.width, fontSize, visuals.highlightRects);
+          const underline = hasUnderlineAt(x, y, item.width, visuals.underlines);
 
           let line = blocks.find(b => b.type === 'line' && Math.abs(b.y - y) <= 4);
           if (!line) {
-            line = { type: 'line', y, items: [], maxFont: fontSize };
+            line = { type: 'line', y, items: [], maxFont: fontSize, pageWidth };
             blocks.push(line);
           }
-          line.items.push({ x, str: item.str, width: item.width });
+          line.items.push({
+            x,
+            str: item.str,
+            width: item.width || 0,
+            fontSize,
+            bold: isBold,
+            italic: isItalic,
+            underline,
+            font,
+            color,
+            bgColor
+          });
           if (fontSize > line.maxFont) line.maxFont = fontSize;
         }
 
-        for (const img of pageImages) {
+        for (const img of visuals.foundImages) {
           blocks.push({ type: 'image', y: img.y, dataUrl: img.dataUrl, width: img.width });
         }
 
         blocks.sort((a, b) => b.y - a.y);
+        parsedPages.push(blocks);
+      }
 
-        const lineBlocks = blocks.filter(b => b.type === 'line');
-        const sizes = lineBlocks.map(l => l.maxFont).sort((a, b) => a - b);
-        const medianFont = sizes[Math.floor(sizes.length / 2)] || 12;
+      allFontSizes.sort((a, b) => a - b);
+      const medianFont = allFontSizes[Math.floor(allFontSizes.length / 2)] || 11;
+      applyDocumentFont(detectedDocFont, true);
+      applyDocumentFontSize(medianFont, true);
 
+      for (const blocks of parsedPages) {
         let tableBuffer = [];
+        let openListTag = null;
+
+        const closeListIfOpen = () => {
+          if (openListTag) {
+            htmlParts.push(openListTag === 'ul-dash' ? '</ul>' : `</${openListTag}>`);
+            openListTag = null;
+          }
+        };
+
         const flushTable = () => {
           if (tableBuffer.length === 0) return;
           if (tableBuffer.length >= 2) {
             let tbl = '<table><tbody>';
             for (const rowCells of tableBuffer) {
-              tbl += '<tr>' + rowCells.map(c => `<td>${escXml(c)}</td>`).join('') + '</tr>';
+              tbl += '<tr>' + rowCells.map(c => `<td>${c}</td>`).join('') + '</tr>';
             }
             tbl += '</tbody></table>';
             htmlParts.push(tbl);
           } else {
-            htmlParts.push(`<p>${escXml(tableBuffer[0].join('   '))}</p>`);
+            htmlParts.push(`<p>${tableBuffer[0].join('&emsp;')}</p>`);
           }
           tableBuffer = [];
         };
@@ -1792,39 +2088,81 @@
         for (const block of blocks) {
           if (block.type === 'image') {
             flushTable();
+            closeListIfOpen();
             htmlParts.push(`<p><img src="${block.dataUrl}" style="width:${block.width}px"></p>`);
             continue;
           }
 
           block.items.sort((a, b) => a.x - b.x);
           const cells = [];
-          let currentCell = '';
+          let currentCellHtml = '';
           let prevEnd = null;
 
           for (const it of block.items) {
-            if (prevEnd !== null && (it.x - prevEnd) > 25) {
-              cells.push(currentCell.trim());
-              currentCell = it.str;
+            const formatted = formatStyledPdfItem(it, detectedDocFont, medianFont);
+            if (prevEnd !== null && (it.x - prevEnd) > 28) {
+              cells.push(currentCellHtml.trim());
+              currentCellHtml = formatted;
             } else {
-              currentCell += (prevEnd !== null && (it.x - prevEnd) > 2 ? ' ' : '') + it.str;
+              currentCellHtml += (prevEnd !== null && (it.x - prevEnd) > 2.5 ? ' ' : '') + formatted;
             }
-            prevEnd = it.x + (it.width || 0);
+            prevEnd = it.x + it.width;
           }
-          if (currentCell.trim()) cells.push(currentCell.trim());
+          if (currentCellHtml.trim()) cells.push(currentCellHtml.trim());
 
           if (cells.length >= 2 && block.maxFont <= medianFont + 1) {
+            closeListIfOpen();
             tableBuffer.push(cells);
+            continue;
+          }
+
+          flushTable();
+          const lineHtml = cells.join(' ');
+          const plainLine = stripTags(lineHtml).trim();
+          const firstX = block.items[0].x;
+          const lastItem = block.items[block.items.length - 1];
+          const lastX = lastItem.x + lastItem.width;
+          const lineCenter = (firstX + lastX) / 2;
+          const pageCenter = block.pageWidth / 2;
+
+          let alignAttr = '';
+          if (firstX > 110 && Math.abs(lineCenter - pageCenter) < 35) {
+            alignAttr = ' style="text-align:center"';
+          } else if (firstX > 220 && lastX > block.pageWidth - 95) {
+            alignAttr = ' style="text-align:right"';
+          }
+
+          const bulletMatch = plainLine.match(/^([-–—•●▪])\s+(.+)$/);
+          const numMatch = plainLine.match(/^(\d+[.)])\s+(.+)$/);
+
+          if (bulletMatch) {
+            const targetList = /^[-–—]$/.test(bulletMatch[1]) ? 'ul-dash' : 'ul';
+            if (openListTag !== targetList) {
+              closeListIfOpen();
+              openListTag = targetList;
+              htmlParts.push(targetList === 'ul-dash' ? '<ul class="dash-list">' : '<ul>');
+            }
+            const cleanedHtml = lineHtml.replace(/^(\s*(?:<[^>]+>)*)\s*[-–—•●▪]\s+/, '$1');
+            htmlParts.push(`<li${alignAttr}>${cleanedHtml}</li>`);
+          } else if (numMatch) {
+            if (openListTag !== 'ol') {
+              closeListIfOpen();
+              openListTag = 'ol';
+              htmlParts.push('<ol>');
+            }
+            const cleanedHtml = lineHtml.replace(/^(\s*(?:<[^>]+>)*)\s*\d+[.)]\s+/, '$1');
+            htmlParts.push(`<li${alignAttr}>${cleanedHtml}</li>`);
           } else {
-            flushTable();
-            const fullText = escXml(cells.join(' '));
+            closeListIfOpen();
             if (block.maxFont >= medianFont + 3) {
-              htmlParts.push(`<h2>${fullText}</h2>`);
+              htmlParts.push(`<h2${alignAttr}>${lineHtml}</h2>`);
             } else {
-              htmlParts.push(`<p>${fullText}</p>`);
+              htmlParts.push(`<p${alignAttr}>${lineHtml}</p>`);
             }
           }
         }
         flushTable();
+        closeListIfOpen();
       }
 
       editor.innerHTML = htmlParts.join('') || '<p><br></p>';
