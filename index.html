@@ -1777,7 +1777,7 @@
     ];
   }
 
-  async function extractPageVisuals(page) {
+  async function extractPageVisuals(page, pageWidth, pageHeight) {
     const opList = await page.getOperatorList();
     const OPS = pdfjsLib.OPS;
     let ctm = [1, 0, 0, 1, 0, 0];
@@ -1842,7 +1842,6 @@
       } else if (fn === OPS.constructPath) {
         if (!Array.isArray(args) || args.length < 2) continue;
 
-        // pdf.js v4+ formaat: args = [opCode (number), [coords], minMax]
         if (typeof args[0] === 'number') {
           const singleOp = args[0];
           const coords = args[1] || [];
@@ -1874,7 +1873,6 @@
           continue;
         }
 
-        // pdf.js v3 formaat: args = [subOpsArray, coordsArray]
         const subOps = args[0];
         const coords = args[1];
         if (!subOps || typeof subOps.length !== 'number' || !coords) continue;
@@ -1952,10 +1950,15 @@
             });
           }
 
+          const renderedW = Math.abs(ctm[0]);
+          const renderedH = Math.abs(ctm[3]);
+          // Sla paginagrote achtergrond-/watermerkafbeeldingen over zodat ze de tekst niet wegdrukken
+          const isFullPageBg = renderedW > pageWidth * 0.72 && renderedH > pageHeight * 0.55;
+
           const dataUrl = pdfImageToDataUrl(imgObj);
-          if (dataUrl && imgObj.width > 15 && imgObj.height > 15) {
-            const topY = Math.round(ctm[5] + Math.abs(ctm[3]));
-            const displayW = Math.min(Math.round(Math.abs(ctm[0])) || imgObj.width, 600);
+          if (!isFullPageBg && dataUrl && imgObj.width > 15 && imgObj.height > 15) {
+            const topY = Math.round(ctm[5] + renderedH);
+            const displayW = Math.min(Math.round(renderedW) || imgObj.width, 560);
             foundImages.push({ y: topY, dataUrl, width: displayW });
           }
         } catch (e) {
@@ -1973,7 +1976,7 @@
     for (const tc of textColors) {
       const dy = Math.abs(tc.y - y);
       const dx = Math.abs(tc.x - x);
-      if (dy <= 5 && dx <= 40) {
+      if (dy <= 6 && dx <= 45) {
         const dist = dy * 4 + dx;
         if (dist < bestDist) {
           bestDist = dist;
@@ -2008,6 +2011,10 @@
   }
 
   function formatStyledPdfItem(it, docBaseFont, docBaseSizePt) {
+    if (it.isFormField) {
+      const underscores = '_'.repeat(Math.max(8, Math.round((it.width || 80) / 6)));
+      return `<span style="background-color:#eef3fc;color:#1a73e8;">${underscores}</span>`;
+    }
     let chunk = escXml(it.str);
     if (it.underline) chunk = `<u>${chunk}</u>`;
     if (it.italic) chunk = `<i>${chunk}</i>`;
@@ -2019,7 +2026,7 @@
     if (it.font && it.font !== docBaseFont) {
       styles.push(`font-family:${getCssFontStack(it.font)}`);
     }
-    if (it.fontSize && Math.abs(it.fontSize - docBaseSizePt) >= 1) {
+    if (it.fontSize && Math.abs(it.fontSize - docBaseSizePt) >= 1.5) {
       styles.push(`font-size:${it.fontSize}pt`);
     }
     if (styles.length) {
@@ -2044,15 +2051,15 @@
       let htmlParts = [];
       let detectedDocFont = 'Arial';
       const allFontSizes = [];
-
       const parsedPages = [];
 
       for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
         const page = await pdf.getPage(pageNum);
         const pageWidth = page.view ? (page.view[2] - page.view[0]) : 595;
+        const pageHeight = page.view ? (page.view[3] - page.view[1]) : 842;
         const textContent = await page.getTextContent();
         const stylesMap = textContent.styles || {};
-        const visuals = await extractPageVisuals(page);
+        const visuals = await extractPageVisuals(page, pageWidth, pageHeight);
 
         const blocks = [];
         for (const item of textContent.items) {
@@ -2064,8 +2071,8 @@
 
           const styleObj = stylesMap[item.fontName] || {};
           const rawFont = `${item.fontName || ''} ${styleObj.fontFamily || ''}`;
-          const isBold = /bold|black|heavy|semibold|demibold/i.test(rawFont);
-          const isItalic = /italic|oblique/i.test(rawFont);
+          const isBold = /(?:,|-|\b)(bold|black|heavy|semibold|demibold)/i.test(rawFont);
+          const isItalic = /(?:,|-|\b)(italic|oblique)/i.test(rawFont);
           let font = 'Arial';
           if (/calibri|carlito/i.test(rawFont)) {
             font = 'Calibri';
@@ -2076,7 +2083,7 @@
           const bgColor = findHighlightColor(x, y, item.width, fontSize, visuals.highlightRects);
           const underline = hasUnderlineAt(x, y, item.width, visuals.underlines);
 
-          let line = blocks.find(b => b.type === 'line' && Math.abs(b.y - y) <= 4);
+          let line = blocks.find(b => b.type === 'line' && Math.abs(b.y - y) <= 7);
           if (!line) {
             line = { type: 'line', y, items: [], maxFont: fontSize, pageWidth };
             blocks.push(line);
@@ -2096,6 +2103,29 @@
           if (fontSize > line.maxFont) line.maxFont = fontSize;
         }
 
+        // Lees interactieve PDF-invulvelden (form widgets) mee
+        try {
+          const annotations = await page.getAnnotations();
+          for (const ann of annotations) {
+            if (ann.subtype === 'Widget' && ann.fieldType === 'Tx' && Array.isArray(ann.rect)) {
+              const [x1, y1, x2, y2] = ann.rect;
+              const y = Math.round(y1 + (y2 - y1) * 0.25);
+              const w = Math.max(40, x2 - x1);
+              let line = blocks.find(b => b.type === 'line' && Math.abs(b.y - y) <= 8);
+              if (!line) {
+                line = { type: 'line', y, items: [], maxFont: 11, pageWidth };
+                blocks.push(line);
+              }
+              line.items.push({
+                x: x1,
+                str: '',
+                width: w,
+                isFormField: true
+              });
+            }
+          }
+        } catch (e) {}
+
         for (const img of visuals.foundImages) {
           blocks.push({ type: 'image', y: img.y, dataUrl: img.dataUrl, width: img.width });
         }
@@ -2112,6 +2142,14 @@
       for (const blocks of parsedPages) {
         let tableBuffer = [];
         let openListTag = null;
+        let paragraphBuffer = '';
+
+        const flushParagraph = () => {
+          if (paragraphBuffer) {
+            htmlParts.push(`<p>${paragraphBuffer}</p>`);
+            paragraphBuffer = '';
+          }
+        };
 
         const closeListIfOpen = () => {
           if (openListTag) {
@@ -2135,8 +2173,10 @@
           tableBuffer = [];
         };
 
-        for (const block of blocks) {
+        for (let i = 0; i < blocks.length; i++) {
+          const block = blocks[i];
           if (block.type === 'image') {
+            flushParagraph();
             flushTable();
             closeListIfOpen();
             htmlParts.push(`<p><img src="${block.dataUrl}" style="width:${block.width}px"></p>`);
@@ -2150,17 +2190,20 @@
 
           for (const it of block.items) {
             const formatted = formatStyledPdfItem(it, detectedDocFont, medianFont);
-            if (prevEnd !== null && (it.x - prevEnd) > 28) {
+            if (prevEnd !== null && (it.x - prevEnd) > 32) {
               cells.push(currentCellHtml.trim());
               currentCellHtml = formatted;
             } else {
-              currentCellHtml += (prevEnd !== null && (it.x - prevEnd) > 2.5 ? ' ' : '') + formatted;
+              currentCellHtml += (prevEnd !== null && (it.x - prevEnd) > 2 ? ' ' : '') + formatted;
             }
             prevEnd = it.x + it.width;
           }
           if (currentCellHtml.trim()) cells.push(currentCellHtml.trim());
 
-          if (cells.length >= 2 && block.maxFont <= medianFont + 1) {
+          const hasFormFields = block.items.some(it => it.isFormField);
+
+          if (!hasFormFields && cells.length >= 2 && block.maxFont <= medianFont + 1) {
+            flushParagraph();
             closeListIfOpen();
             tableBuffer.push(cells);
             continue;
@@ -2176,9 +2219,9 @@
           const pageCenter = block.pageWidth / 2;
 
           let alignAttr = '';
-          if (firstX > 110 && Math.abs(lineCenter - pageCenter) < 35) {
+          if (!hasFormFields && firstX > 110 && Math.abs(lineCenter - pageCenter) < 35) {
             alignAttr = ' style="text-align:center"';
-          } else if (firstX > 220 && lastX > block.pageWidth - 95) {
+          } else if (!hasFormFields && firstX > 220 && lastX > block.pageWidth - 95) {
             alignAttr = ' style="text-align:right"';
           }
 
@@ -2186,6 +2229,7 @@
           const numMatch = plainLine.match(/^(\d+[.)])\s+(.+)$/);
 
           if (bulletMatch) {
+            flushParagraph();
             const targetList = /^[-–—]$/.test(bulletMatch[1]) ? 'ul-dash' : 'ul';
             if (openListTag !== targetList) {
               closeListIfOpen();
@@ -2195,6 +2239,7 @@
             const cleanedHtml = lineHtml.replace(/^(\s*(?:<[^>]+>)*)\s*[-–—•●▪]\s+/, '$1');
             htmlParts.push(`<li${alignAttr}>${cleanedHtml}</li>`);
           } else if (numMatch) {
+            flushParagraph();
             if (openListTag !== 'ol') {
               closeListIfOpen();
               openListTag = 'ol';
@@ -2205,12 +2250,20 @@
           } else {
             closeListIfOpen();
             if (block.maxFont >= medianFont + 3) {
+              flushParagraph();
               htmlParts.push(`<h2${alignAttr}>${lineHtml}</h2>`);
+            } else if (!alignAttr && !hasFormFields && lastX > block.pageWidth - 135 && !/[.:!?)]$/.test(plainLine)) {
+              paragraphBuffer += (paragraphBuffer ? ' ' : '') + lineHtml;
+            } else if (paragraphBuffer && !alignAttr && !hasFormFields) {
+              paragraphBuffer += ' ' + lineHtml;
+              flushParagraph();
             } else {
+              flushParagraph();
               htmlParts.push(`<p${alignAttr}>${lineHtml}</p>`);
             }
           }
         }
+        flushParagraph();
         flushTable();
         closeListIfOpen();
       }
