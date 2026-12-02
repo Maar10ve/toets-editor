@@ -112,11 +112,7 @@
       background-image: repeating-linear-gradient(
         to bottom,
         transparent 0,
-        transparent calc(297mm - 14px),
-        #cfd8dc calc(297mm - 14px),
-        #cfd8dc calc(297mm - 13px),
-        #f4f6f8 calc(297mm - 13px),
-        #f4f6f8 calc(297mm - 1px),
+        transparent calc(297mm - 1px),
         #cfd8dc calc(297mm - 1px),
         #cfd8dc 297mm
       );
@@ -127,14 +123,6 @@
       font-family: Arial, sans-serif;
       font-size: 11pt;
       line-height: 1.5;
-    }
-    .page-break {
-      height: 14px;
-      margin: 22mm -25mm;
-      background: #f4f6f8;
-      border-top: 1px solid #cfd8dc;
-      border-bottom: 1px solid #cfd8dc;
-      user-select: none;
     }
     #editor p, #editor h2, #editor ul, #editor ol {
       margin: 0;
@@ -405,62 +393,6 @@
     }
   };
 
-  function adjustVisualPageBreaks() {
-    // 1. Reset alle eerdere visuele pagina-verschuivingen
-    editor.querySelectorAll('[data-page-push]').forEach(el => {
-      el.style.marginTop = '';
-      el.style.paddingTop = '';
-      el.removeAttribute('data-page-push');
-    });
-
-    // 2. Meet de exacte pixelhoogte van 297mm en de paginamarge (25mm)
-    const ruler = document.createElement('div');
-    ruler.style.height = '297mm';
-    ruler.style.paddingTop = '25mm';
-    ruler.style.position = 'absolute';
-    ruler.style.visibility = 'hidden';
-    document.body.appendChild(ruler);
-    const pageH = ruler.offsetHeight;
-    const marginH = parseFloat(getComputedStyle(ruler).paddingTop) || 94;
-    document.body.removeChild(ruler);
-
-    if (!pageH) return;
-
-    const editorTop = editor.getBoundingClientRect().top;
-    const safeMargin = marginH * 0.8;
-    const breakBand = 14;
-
-    // 3. Controleer losse alinea's/koppen/lijsten én individuele tabelrijen (tr)
-    const items = editor.querySelectorAll(':scope > p, :scope > h2, :scope > ul, :scope > ol, table tr');
-    for (const el of items) {
-      if (el.classList.contains('page-break')) continue;
-      const rect = el.getBoundingClientRect();
-      const relTop = rect.top - editorTop;
-      const relBottom = rect.bottom - editorTop;
-
-      const pageIndex = Math.floor(relTop / pageH);
-      const pageBoundary = (pageIndex + 1) * pageH;
-      const deadZoneStart = pageBoundary - breakBand - safeMargin;
-      const deadZoneEnd = pageBoundary + safeMargin;
-
-      if (rect.height < pageH * 0.7 && relBottom > deadZoneStart && relTop < deadZoneEnd) {
-        const pushPx = Math.ceil(deadZoneEnd - relTop);
-        if (pushPx > 0 && pushPx < pageH * 0.5) {
-          if (el.tagName === 'TR') {
-            // Op een tabelrij werkt margin-top niet; gebruik padding-top op de cellen van die rij
-            Array.from(el.cells).forEach(cell => {
-              cell.style.paddingTop = `${pushPx + 6}px`;
-              cell.setAttribute('data-page-push', '1');
-            });
-          } else {
-            el.style.marginTop = `${pushPx}px`;
-            el.setAttribute('data-page-push', '1');
-          }
-        }
-      }
-    }
-  }
-
   function getCssFontStack(fontName) {
     if (fontName === 'Calibri') {
       return "'Calibri', 'Carlito', 'Liberation Sans', sans-serif";
@@ -682,7 +614,6 @@
   }
 
   function saveState(shouldRecord = true) {
-    adjustVisualPageBreaks();
     try {
       localStorage.setItem(STORAGE_KEY_CONTENT, editor.innerHTML);
       const timeStr = new Date().toTimeString().slice(0, 5);
@@ -768,7 +699,6 @@
         editor.innerHTML = savedContent;
       }
     } catch (e) {}
-    adjustVisualPageBreaks();
     updateWordCount();
     recordHistory(true);
   })();
@@ -1173,8 +1103,6 @@
 
   function parseDocxRuns(pNode, mediaMap, docBaseFont, docBaseSizePt) {
     let html = '';
-    let hasPageBreak = false;
-
     Array.from(pNode.childNodes).forEach(child => {
       if (child.localName === 'r') {
         const rPr = Array.from(child.childNodes).find(n => n.localName === 'rPr');
@@ -1226,12 +1154,7 @@
           if (sub.localName === 't') {
             runHtml += escXml(sub.textContent);
           } else if (sub.localName === 'br') {
-            const brType = sub.getAttribute('w:type') || sub.getAttribute('type') || '';
-            if (brType === 'page') {
-              hasPageBreak = true;
-            } else {
-              runHtml += '<br>';
-            }
+            runHtml += '<br>';
           } else if (sub.localName === 'tab') {
             runHtml += '&emsp;';
           } else if (sub.localName === 'drawing') {
@@ -1264,12 +1187,10 @@
           html += runHtml;
         }
       } else if (child.localName === 'hyperlink') {
-        const subRes = parseDocxRuns(child, mediaMap, docBaseFont, docBaseSizePt);
-        html += subRes.html;
-        if (subRes.hasPageBreak) hasPageBreak = true;
+        html += parseDocxRuns(child, mediaMap, docBaseFont, docBaseSizePt);
       }
     });
-    return { html, hasPageBreak };
+    return html;
   }
 
   function docxEntriesToHtml(entries) {
@@ -1318,16 +1239,11 @@
         let isHeading = false;
         let listTag = null;
         let align = '';
-        let pageBreakBefore = false;
 
         if (pPr) {
           const pStyle = Array.from(pPr.childNodes).find(n => n.localName === 'pStyle');
           const val = pStyle ? (pStyle.getAttribute('w:val') || pStyle.getAttribute('val') || '') : '';
           if (/^(Heading|Kop|Title|Titel)/i.test(val)) isHeading = true;
-
-          if (Array.from(pPr.childNodes).some(n => n.localName === 'pageBreakBefore')) {
-            pageBreakBefore = true;
-          }
 
           const jc = Array.from(pPr.childNodes).find(n => n.localName === 'jc');
           const jcVal = jc ? (jc.getAttribute('w:val') || jc.getAttribute('val') || '').toLowerCase() : '';
@@ -1345,13 +1261,7 @@
           }
         }
 
-        if (pageBreakBefore) {
-          closeListIfOpen();
-          resultHtml += '<div class="page-break" contenteditable="false"></div>';
-        }
-
-        const parsedRuns = parseDocxRuns(node, mediaMap, defaults.font, defaults.sizePt);
-        const inner = parsedRuns.html || '<br>';
+        const inner = parseDocxRuns(node, mediaMap, defaults.font, defaults.sizePt) || '<br>';
         const alignAttr = align ? ` style="text-align:${align}"` : '';
 
         if (listTag) {
@@ -1363,14 +1273,7 @@
           resultHtml += `<li${alignAttr}>${inner}</li>`;
         } else {
           closeListIfOpen();
-          if (parsedRuns.html || !parsedRuns.hasPageBreak) {
-            resultHtml += isHeading ? `<h2${alignAttr}>${inner}</h2>` : `<p${alignAttr}>${inner}</p>`;
-          }
-        }
-
-        if (parsedRuns.hasPageBreak) {
-          closeListIfOpen();
-          resultHtml += '<div class="page-break" contenteditable="false"></div>';
+          resultHtml += isHeading ? `<h2${alignAttr}>${inner}</h2>` : `<p${alignAttr}>${inner}</p>`;
         }
       } else if (node.localName === 'tbl') {
         closeListIfOpen();
@@ -1381,7 +1284,7 @@
             Array.from(tr.childNodes).forEach(tc => {
               if (tc.localName === 'tc') {
                 const cellPs = Array.from(tc.childNodes).filter(n => n.localName === 'p');
-                const cellHtml = cellPs.map(p => parseDocxRuns(p, mediaMap, defaults.font, defaults.sizePt).html).filter(Boolean).join('<br>') || '<br>';
+                const cellHtml = cellPs.map(p => parseDocxRuns(p, mediaMap, defaults.font, defaults.sizePt)).filter(Boolean).join('<br>') || '<br>';
                 resultHtml += `<td>${cellHtml}</td>`;
               }
             });
@@ -1400,7 +1303,6 @@
     recordHistory(false);
     const entries = await extractAllZipEntries(arrayBuffer);
     editor.innerHTML = docxEntriesToHtml(entries);
-    adjustVisualPageBreaks();
     saveState(true);
   };
 
@@ -1585,9 +1487,7 @@
         }
         if (node.nodeType !== 1) return;
         const tag = node.tagName;
-        if (tag === 'DIV' && node.classList.contains('page-break')) {
-          bodyXml += '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
-        } else if (tag === 'IMG') {
+        if (tag === 'IMG') {
           const parsed = dataUrlToBytes(node.src);
           if (parsed) {
             const idx = mediaList.length + 1;
@@ -2246,8 +2146,7 @@
       applyDocumentFont(detectedDocFont, true);
       applyDocumentFontSize(medianFont, true);
 
-      for (let pIdx = 0; pIdx < parsedPages.length; pIdx++) {
-        const blocks = parsedPages[pIdx];
+      for (const blocks of parsedPages) {
         let tableBuffer = [];
         let openListTag = null;
         let paragraphBuffer = '';
@@ -2374,14 +2273,9 @@
         flushParagraph();
         flushTable();
         closeListIfOpen();
-
-        if (pIdx < parsedPages.length - 1) {
-          htmlParts.push('<div class="page-break" contenteditable="false"></div>');
-        }
       }
 
       editor.innerHTML = htmlParts.join('') || '<p><br></p>';
-      adjustVisualPageBreaks();
       saveState(true);
     } catch (err) {
       console.error(err);
