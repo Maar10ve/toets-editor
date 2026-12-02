@@ -406,11 +406,14 @@
   };
 
   function adjustVisualPageBreaks() {
+    // 1. Reset alle eerdere visuele pagina-verschuivingen
     editor.querySelectorAll('[data-page-push]').forEach(el => {
       el.style.marginTop = '';
+      el.style.paddingTop = '';
       el.removeAttribute('data-page-push');
     });
 
+    // 2. Meet de exacte pixelhoogte van 297mm en de paginamarge (25mm)
     const ruler = document.createElement('div');
     ruler.style.height = '297mm';
     ruler.style.paddingTop = '25mm';
@@ -427,8 +430,9 @@
     const safeMargin = marginH * 0.8;
     const breakBand = 14;
 
-    const blocks = editor.querySelectorAll(':scope > p, :scope > h2, :scope > ul, :scope > ol, :scope > table');
-    for (const el of blocks) {
+    // 3. Controleer losse alinea's/koppen/lijsten én individuele tabelrijen (tr)
+    const items = editor.querySelectorAll(':scope > p, :scope > h2, :scope > ul, :scope > ol, table tr');
+    for (const el of items) {
       if (el.classList.contains('page-break')) continue;
       const rect = el.getBoundingClientRect();
       const relTop = rect.top - editorTop;
@@ -442,8 +446,16 @@
       if (rect.height < pageH * 0.7 && relBottom > deadZoneStart && relTop < deadZoneEnd) {
         const pushPx = Math.ceil(deadZoneEnd - relTop);
         if (pushPx > 0 && pushPx < pageH * 0.5) {
-          el.style.marginTop = `${pushPx}px`;
-          el.setAttribute('data-page-push', '1');
+          if (el.tagName === 'TR') {
+            // Op een tabelrij werkt margin-top niet; gebruik padding-top op de cellen van die rij
+            Array.from(el.cells).forEach(cell => {
+              cell.style.paddingTop = `${pushPx + 6}px`;
+              cell.setAttribute('data-page-push', '1');
+            });
+          } else {
+            el.style.marginTop = `${pushPx}px`;
+            el.setAttribute('data-page-push', '1');
+          }
         }
       }
     }
