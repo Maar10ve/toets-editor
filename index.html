@@ -190,9 +190,15 @@
     </div>
   </div>
 
-  <button id="btnAlignLeft" onclick="cmd('justifyLeft')" title="Links uitlijnen">⇤</button>
-  <button id="btnAlignCenter" onclick="cmd('justifyCenter')" title="Centreren">↔</button>
-  <button id="btnAlignRight" onclick="cmd('justifyRight')" title="Rechts uitlijnen">⇥</button>
+  <!-- Gecombineerde Uitlijn-knop -->
+  <div class="dropdown">
+    <button id="btnAlignMenu" onclick="toggleDropdown(event, 'alignMenu')">Uitlijning ▾</button>
+    <div id="alignMenu" class="dropdown-menu">
+      <button id="btnAlignLeft" onclick="runDropdownCmd('justifyLeft')">⇤ Links uitlijnen</button>
+      <button id="btnAlignCenter" onclick="runDropdownCmd('justifyCenter')">↔ Centreren</button>
+      <button id="btnAlignRight" onclick="runDropdownCmd('justifyRight')">⇥ Rechts uitlijnen</button>
+    </div>
+  </div>
 
   <!-- Gecombineerde Lijst-knop -->
   <div class="dropdown">
@@ -299,9 +305,10 @@
       fontSizeTitle: 'Tekengrootte',
       textColorTitle: 'Tekstkleur',
       highlightTitle: 'Tekst arceren',
-      alignLeftTitle: 'Links uitlijnen',
-      alignCenterTitle: 'Centreren',
-      alignRightTitle: 'Rechts uitlijnen',
+      alignMenu: 'Uitlijning ▾',
+      alignLeft: '⇤ Links uitlijnen',
+      alignCenter: '↔ Centreren',
+      alignRight: '⇥ Rechts uitlijnen',
       heading: '<b>Kop</b>',
       normal: 'Normaal',
       listMenu: 'Lijst ▾',
@@ -326,7 +333,7 @@
       statusReady: 'Let op: vergeet niet regelmatig op "Opslaan (.docx)" te klikken om je bestand op te slaan.',
       statusSaved: 'Concept lokaal bewaard (om ',
       statusSavedEnd: ') — vergeet niet op "Opslaan (.docx)" te klikken om je bestand op te slaan.',
-      statusDownloaded: 'Bestand gedownload om ',
+      statusDownloaded: 'Bestand opgeslagen om ',
       placeholder: 'Open een nieuwe tab en ga naar <b>hvhl.remindotoets.nl</b> om je toets te starten.<br>Sla regelmatig je werk op en upload je bestand in Remindo om het in te leveren.',
       promptRows: 'Aantal rijen:',
       promptCols: 'Aantal kolommen:',
@@ -345,9 +352,10 @@
       fontSizeTitle: 'Font size',
       textColorTitle: 'Text color',
       highlightTitle: 'Highlight text',
-      alignLeftTitle: 'Align left',
-      alignCenterTitle: 'Align center',
-      alignRightTitle: 'Align right',
+      alignMenu: 'Align ▾',
+      alignLeft: '⇤ Align left',
+      alignCenter: '↔ Align center',
+      alignRight: '⇥ Align right',
       heading: '<b>Heading</b>',
       normal: 'Normal',
       listMenu: 'List ▾',
@@ -372,7 +380,7 @@
       statusReady: 'Note: do not forget to click "Save (.docx)" regularly to save your file.',
       statusSaved: 'Draft cached in browser (at ',
       statusSavedEnd: ') — remember to click "Save (.docx)" to save your file.',
-      statusDownloaded: 'File downloaded at ',
+      statusDownloaded: 'File saved at ',
       placeholder: 'Open a new tab and go to <b>hvhl.remindotoets.nl</b> to start your exam.<br>Save your work regularly and upload your file in Remindo to hand it in.',
       promptRows: 'Number of rows:',
       promptCols: 'Number of columns:',
@@ -630,9 +638,10 @@
     document.getElementById('fontSizeSelect').title = t.fontSizeTitle;
     document.getElementById('btnTextColor').title = t.textColorTitle;
     document.getElementById('btnHighlight').title = t.highlightTitle;
-    document.getElementById('btnAlignLeft').title = t.alignLeftTitle;
-    document.getElementById('btnAlignCenter').title = t.alignCenterTitle;
-    document.getElementById('btnAlignRight').title = t.alignRightTitle;
+    document.getElementById('btnAlignMenu').textContent = t.alignMenu;
+    document.getElementById('btnAlignLeft').textContent = t.alignLeft;
+    document.getElementById('btnAlignCenter').textContent = t.alignCenter;
+    document.getElementById('btnAlignRight').textContent = t.alignRight;
     document.getElementById('btnHeading').innerHTML = t.heading;
     document.getElementById('btnNormal').textContent = t.normal;
     document.getElementById('btnListMenu').textContent = t.listMenu;
@@ -1952,7 +1961,6 @@
 
           const renderedW = Math.abs(ctm[0]);
           const renderedH = Math.abs(ctm[3]);
-          // Sla paginagrote achtergrond-/watermerkafbeeldingen over zodat ze de tekst niet wegdrukken
           const isFullPageBg = renderedW > pageWidth * 0.72 && renderedH > pageHeight * 0.55;
 
           const dataUrl = pdfImageToDataUrl(imgObj);
@@ -2103,7 +2111,6 @@
           if (fontSize > line.maxFont) line.maxFont = fontSize;
         }
 
-        // Lees interactieve PDF-invulvelden (form widgets) mee
         try {
           const annotations = await page.getAnnotations();
           for (const ann of annotations) {
