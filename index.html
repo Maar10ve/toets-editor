@@ -405,6 +405,50 @@
     }
   };
 
+  function adjustVisualPageBreaks() {
+    editor.querySelectorAll('[data-page-push]').forEach(el => {
+      el.style.marginTop = '';
+      el.removeAttribute('data-page-push');
+    });
+
+    const ruler = document.createElement('div');
+    ruler.style.height = '297mm';
+    ruler.style.paddingTop = '25mm';
+    ruler.style.position = 'absolute';
+    ruler.style.visibility = 'hidden';
+    document.body.appendChild(ruler);
+    const pageH = ruler.offsetHeight;
+    const marginH = parseFloat(getComputedStyle(ruler).paddingTop) || 94;
+    document.body.removeChild(ruler);
+
+    if (!pageH) return;
+
+    const editorTop = editor.getBoundingClientRect().top;
+    const safeMargin = marginH * 0.8;
+    const breakBand = 14;
+
+    const blocks = editor.querySelectorAll(':scope > p, :scope > h2, :scope > ul, :scope > ol, :scope > table');
+    for (const el of blocks) {
+      if (el.classList.contains('page-break')) continue;
+      const rect = el.getBoundingClientRect();
+      const relTop = rect.top - editorTop;
+      const relBottom = rect.bottom - editorTop;
+
+      const pageIndex = Math.floor(relTop / pageH);
+      const pageBoundary = (pageIndex + 1) * pageH;
+      const deadZoneStart = pageBoundary - breakBand - safeMargin;
+      const deadZoneEnd = pageBoundary + safeMargin;
+
+      if (rect.height < pageH * 0.7 && relBottom > deadZoneStart && relTop < deadZoneEnd) {
+        const pushPx = Math.ceil(deadZoneEnd - relTop);
+        if (pushPx > 0 && pushPx < pageH * 0.5) {
+          el.style.marginTop = `${pushPx}px`;
+          el.setAttribute('data-page-push', '1');
+        }
+      }
+    }
+  }
+
   function getCssFontStack(fontName) {
     if (fontName === 'Calibri') {
       return "'Calibri', 'Carlito', 'Liberation Sans', sans-serif";
@@ -626,6 +670,7 @@
   }
 
   function saveState(shouldRecord = true) {
+    adjustVisualPageBreaks();
     try {
       localStorage.setItem(STORAGE_KEY_CONTENT, editor.innerHTML);
       const timeStr = new Date().toTimeString().slice(0, 5);
@@ -711,6 +756,7 @@
         editor.innerHTML = savedContent;
       }
     } catch (e) {}
+    adjustVisualPageBreaks();
     updateWordCount();
     recordHistory(true);
   })();
@@ -1342,6 +1388,7 @@
     recordHistory(false);
     const entries = await extractAllZipEntries(arrayBuffer);
     editor.innerHTML = docxEntriesToHtml(entries);
+    adjustVisualPageBreaks();
     saveState(true);
   };
 
@@ -2322,6 +2369,7 @@
       }
 
       editor.innerHTML = htmlParts.join('') || '<p><br></p>';
+      adjustVisualPageBreaks();
       saveState(true);
     } catch (err) {
       console.error(err);
